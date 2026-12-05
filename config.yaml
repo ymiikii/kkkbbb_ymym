@@ -57,17 +57,19 @@ vcp:
   highs_flat_pct: 5.0         # 収縮の高値のばらつき（3倍で0点）
   # c. 出来高・ボラティリティ
   dryup_ratio: 0.7            # 最後の収縮の平均出来高 ÷ 50日平均（1.0で0点）
-  vol_pct_rank: 20.0          # 10日値幅・ATR・BB幅の過去1年での順位（下位50%で0点）
+  vol_pct_rank: 20.0          # 10日値幅・ATRの過去1年での順位（下位50%で0点）
   # d. ブレイク
   breakout_volume: 1.5        # 出来高が50日平均のこの倍以上
-  # 重み（合計1）
+  # 重み（合計100）
   weights:
-    count: 0.10               # 収縮が2〜6回
-    shrinking: 0.20           # 各収縮が前回より浅い
-    depth: 0.15               # 最初35%以内・最後10%以内
-    structure: 0.15           # 安値切り上げ・高値横ばい
-    volume_dryup: 0.20        # 最後の収縮で出来高が細る
-    volatility: 0.20          # 値幅・ATR・BB幅が過去1年の下位20%
+    last_depth: 20            # 高  最後の収縮が10%以内
+    volatility: 20            # 高  直近の10日値幅・ATRが過去1年の下位20%
+    volume_dryup: 20          # 高  最後の収縮の出来高が50日平均の0.7倍以下
+    shrinking: 15             # 中  各収縮が前回より浅い（0.75倍以下）
+    highs_flat: 10            # 中  高値がほぼ横ばい
+    count: 5                  # 低  収縮が2〜6回
+    first_depth: 5            # 低  最初の収縮が35%以内
+    lows_rising: 5            # 低  安値の切り上がり
 
 max_results: 200
 

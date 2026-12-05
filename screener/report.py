@@ -225,7 +225,7 @@ function openChart(name,i){
     (s.rs_high_days!=null?`<div>RS高値更新<b>${s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`:"")+
     (s.vcp_score!=null?`<div>VCPスコア<b>${fmt(s.vcp_score,2)}</b></div><div>状態<b>${esc(s.vcp_status)}</b></div><div>ピボット<b>${fmt(s.vcp_pivot,1)}</b></div>`+
       `<div style="grid-column:span 2">収縮<b>${(s.vcp_contractions||[]).map(c=>c.depth.toFixed(1)+"%").join(" → ")}</b></div>`+
-      `<div style="grid-column:span 4;font-size:10px">内訳 回数${fmt(s.vcp_parts.count,2)} 浅く${fmt(s.vcp_parts.shrinking,2)} 深さ${fmt(s.vcp_parts.depth,2)} 構造${fmt(s.vcp_parts.structure,2)} 出来高${fmt(s.vcp_parts.volume_dryup,2)} 値動き${fmt(s.vcp_parts.volatility,2)}</div>`:"")+
+      `<div style="grid-column:span 4;font-size:10px">内訳 最後${fmt(s.vcp_parts.last_depth,2)} 値動き${fmt(s.vcp_parts.volatility,2)} 出来高${fmt(s.vcp_parts.volume_dryup,2)} 漸減${fmt(s.vcp_parts.shrinking,2)} 高値横ばい${fmt(s.vcp_parts.highs_flat,2)} 回数${fmt(s.vcp_parts.count,2)} 最初${fmt(s.vcp_parts.first_depth,2)} 安値切上${fmt(s.vcp_parts.lows_rising,2)}</div>`:"")+
     `<div>営業益YoY<b class="${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</b></div>`+
     `<div style="grid-column:span 2">決算期<b>${s.op_period?esc(s.op_period.replace("-","/"))+"期（四半期）":"-"}</b></div>`;
   document.getElementById("links").innerHTML =

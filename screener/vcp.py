@@ -20,17 +20,20 @@ DEFAULTS = {
     "last_max_pct": 10.0,       # b. 最後の収縮の上限
     "highs_flat_pct": 5.0,      # b. 収縮の高値のばらつきがこの%以内なら満点
     "dryup_ratio": 0.7,         # c. 最後の収縮の平均出来高 ÷ 50日平均 がこれ未満なら満点
-    "vol_pct_rank": 20.0,       # c. 値幅・ATR・BB幅が過去1年の下位この%以内なら満点
+    "vol_pct_rank": 20.0,       # c. 値幅・ATRが過去1年の下位この%以内なら満点
     "volume_avg_days": 50,
     "breakout_volume": 1.5,     # d. 出来高が50日平均のこの倍以上でブレイク
     "min_score": 0.8,
-    "weights": {                # 合計1になるように
-        "count": 0.10,          # b. 収縮回数 2〜6回
-        "shrinking": 0.20,      # b. 各収縮が前回より浅い
-        "depth": 0.15,          # b. 最初35%以内・最後10%以内
-        "structure": 0.15,      # b. 安値切り上げ・高値横ばい
-        "volume_dryup": 0.20,   # c. 最後の収縮で出来高が細る
-        "volatility": 0.20,     # c. 値幅・ATR・BB幅が過去1年の下位20%
+    # 重み（合計100）。重要度 高: 最後の収縮・値動き・出来高 / 中: 漸減・高値横ばい / 低: 回数・最初の収縮・安値切り上げ
+    "weights": {
+        "last_depth": 20,       # 高  最後の収縮が10%以内
+        "volatility": 20,       # 高  直近の値幅・ATRが過去1年の下位20%
+        "volume_dryup": 20,     # 高  最後の収縮の出来高が50日平均の0.7倍以下
+        "shrinking": 15,        # 中  各収縮が前回より浅い
+        "highs_flat": 10,       # 中  高値がほぼ横ばい
+        "count": 5,             # 低  収縮が2〜6回
+        "first_depth": 5,       # 低  最初の収縮が35%以内
+        "lows_rising": 5,       # 低  安値の切り上がり
     },
 }
 
@@ -106,9 +109,7 @@ def volatility_ranks(df: pd.DataFrame) -> dict:
     rng10 = (h.rolling(10).max() - l.rolling(10).min()) / c
     tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
     atr = tr.rolling(14).mean() / c
-    ma = c.rolling(20).mean()
-    bbw = 4 * c.rolling(20).std() / ma
-    return {"range10": _pct_rank(rng10), "atr": _pct_rank(atr), "bbw": _pct_rank(bbw)}
+    return {"range10": _pct_rank(rng10), "atr": _pct_rank(atr)}
 
 
 # ---------------------------------------------------------------- スコア
@@ -137,7 +138,7 @@ def analyze(df: pd.DataFrame, cfg: dict | None = None) -> VcpResult:
             cons.append((a_.idx, b_.idx, (a_.price - b_.price) / a_.price * 100))
     res.contractions = cons
     k = len(cons)
-    if k == 0:
+    if k == 0:                 # 収縮が無い（ピボットが決まらない）
         res.parts = {key: 0.0 for key in w}
         return res
     depths = [c[2] for c in cons]
@@ -160,17 +161,16 @@ def analyze(df: pd.DataFrame, cfg: dict | None = None) -> VcpResult:
         s_shrink = 0.0
 
     # 深さ: 最初35%以内（50%で0）、最後10%以内（20%で0）
-    s_depth = (_lin(depths[0], p["first_max_pct"], p["first_max_pct"] + 15)
-               + _lin(depths[-1], p["last_max_pct"], p["last_max_pct"] * 2)) / 2
+    s_first = _lin(depths[0], p["first_max_pct"], p["first_max_pct"] + 15)
+    s_last = _lin(depths[-1], p["last_max_pct"], p["last_max_pct"] * 2)
 
-    # 構造: 安値の切り上がり割合 と 高値の横ばい度
+    # 構造: 安値の切り上がり割合 / 高値の横ばい度（収縮1回では判定できないので0）
     if k >= 2:
-        rising = float(np.mean([l2 > l1 for l1, l2 in zip(lows, lows[1:])]))
+        s_lows = float(np.mean([l2 > l1 for l1, l2 in zip(lows, lows[1:])]))
         spread = (max(highs) / min(highs) - 1) * 100
-        flat = _lin(spread, p["highs_flat_pct"], p["highs_flat_pct"] * 3)
-        s_struct = float((rising + flat) / 2)
+        s_flat = _lin(spread, p["highs_flat_pct"], p["highs_flat_pct"] * 3)
     else:
-        s_struct = 0.0
+        s_lows = s_flat = 0.0
 
     # c. 出来高: 最後の収縮期間の平均出来高 ÷ 50日平均
     vol = prev["Volume"]
@@ -180,17 +180,18 @@ def analyze(df: pd.DataFrame, cfg: dict | None = None) -> VcpResult:
     dry = float(seg.mean() / vavg) if vavg > 0 and len(seg) else float("nan")
     s_dry = _lin(dry, p["dryup_ratio"], 1.0)
 
-    # c. 値幅・ATR・BB幅のパーセンタイル（低いほど収縮）
+    # c. 10日値幅・ATRのパーセンタイル（低いほど収縮）
     ranks = volatility_ranks(prev)
     s_vol = float(np.mean([_lin(r, p["vol_pct_rank"], 50.0) for r in ranks.values()]))
 
-    parts = {"count": s_count, "shrinking": s_shrink, "depth": s_depth,
-             "structure": s_struct, "volume_dryup": s_dry, "volatility": s_vol}
+    parts = {"last_depth": s_last, "volatility": s_vol, "volume_dryup": s_dry,
+             "shrinking": s_shrink, "highs_flat": s_flat,
+             "count": s_count, "first_depth": s_first, "lows_rising": s_lows}
     res.parts = {key: round(float(v), 3) for key, v in parts.items()}
     res.parts["_detail"] = {"dryup_ratio": round(dry, 2) if dry == dry else None,
                             **{key: round(v, 1) if v == v else None for key, v in ranks.items()}}
-    # 収縮が1回以下ならVCPの形になっていないので0点
-    res.score = 0.0 if k < 2 else round(float(sum(w[key] * parts[key] for key in w) / sum(w.values())), 3)
+    # 重み付き合計を0〜1に（収縮1回の銘柄は漸減・横ばい・切り上げ・回数が0点になり自然に低くなる）
+    res.score = round(float(sum(w[key] * parts[key] for key in w) / sum(w.values())), 3)
 
     # d. ピボット = 最後の収縮の高値。当日終値で判定
     res.pivot = float(high[h_i])
