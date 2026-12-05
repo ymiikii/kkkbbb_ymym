@@ -3,43 +3,54 @@ from __future__ import annotations
 
 import html
 import json
-import math
 from pathlib import Path
 
 import pandas as pd
 
 
-def _chart_payload(df: pd.DataFrame, days: int, mas: list[int]) -> dict:
+def _r(x):
+    return None if x is None or pd.isna(x) else round(float(x), 2)
+
+
+def _chart_payload(df: pd.DataFrame, line: pd.Series | None, days: int, mas: list[int]) -> dict:
     full = df.copy()
     for p in mas:
         full[f"ma{p}"] = full["Close"].rolling(p).mean()
+    if line is not None:
+        full["rs"] = line.reindex(full.index)
+        full["rs_hi"] = full["rs"].rolling(252, min_periods=1).max()
     d = full.tail(days)
-    t = [i.strftime("%Y-%m-%d") for i in d.index]
-
-    def r(x):
-        return None if x is None or (isinstance(x, float) and math.isnan(x)) else round(float(x), 2)
-
-    return {
-        "t": t,
-        "o": [r(x) for x in d["Open"]],
-        "h": [r(x) for x in d["High"]],
-        "l": [r(x) for x in d["Low"]],
-        "c": [r(x) for x in d["Close"]],
-        "v": [int(x) if not pd.isna(x) else 0 for x in d["Volume"]],
-        "ma": {str(p): [r(x) for x in d[f"ma{p}"]] for p in mas},
+    out = {
+        "t": [i.strftime("%Y-%m-%d") for i in d.index],
+        "o": [_r(x) for x in d["Open"]],
+        "h": [_r(x) for x in d["High"]],
+        "l": [_r(x) for x in d["Low"]],
+        "c": [_r(x) for x in d["Close"]],
+        "v": [0 if pd.isna(x) else int(x) for x in d["Volume"]],
+        "ma": {str(p): [_r(x) for x in d[f"ma{p}"]] for p in mas},
     }
+    if line is not None:
+        out["rs"] = [_r(x) for x in d["rs"]]
+        out["rs_hi"] = [_r(x) for x in d["rs_hi"]]
+    return out
 
 
 def build_report(date_str: str, rows: list[dict], prices: dict[str, pd.DataFrame],
-                 condition_texts: list[str], universe_count: int, fetched_count: int,
-                 cfg: dict, archive_dates: list[str], asset_prefix: str) -> str:
+                 rs_lines: dict[str, pd.Series], condition_texts: list[str],
+                 universe_count: int, fetched_count: int, cfg: dict,
+                 archive_dates: list[str], asset_prefix: str) -> str:
     rep = cfg.get("report", {})
     days = rep.get("chart_days", 250)
-    mas = rep.get("moving_averages", [5, 25, 75])
+    mas = rep.get("moving_averages", [10, 21, 50])
+    nmax = rep.get("name_max_chars", 6)
 
     stocks = []
     for r in rows:
-        stocks.append({**r, "chart": _chart_payload(prices[r["code"]], days, mas)})
+        stocks.append({
+            **r,
+            "short": r["name"][:nmax],
+            "chart": _chart_payload(prices[r["code"]], rs_lines.get(r["code"]), days, mas),
+        })
 
     data_json = json.dumps({"stocks": stocks, "mas": mas}, ensure_ascii=False,
                            separators=(",", ":")).replace("</", "<\\/")
@@ -72,8 +83,8 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>日本株スクリーニング {{DATE}}</title>
 <style>
-:root{--bg:#fff;--fg:#1a1a1a;--sub:#6b7280;--line:#e5e7eb;--card:#f9fafb;--up:#e0393e;--down:#1f8a4c;--accent:#2563eb}
-@media (prefers-color-scheme:dark){:root{--bg:#111318;--fg:#e8e8ea;--sub:#9aa0aa;--line:#2a2e36;--card:#1a1d24;--accent:#60a5fa}}
+:root{--bg:#fff;--fg:#1a1a1a;--sub:#6b7280;--line:#e5e7eb;--card:#f3f4f6;--up:#e0393e;--down:#1f8a4c;--accent:#2563eb;--rs:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--fg:#e8e8ea;--sub:#9aa0aa;--line:#2a2e36;--card:#1d2028;--accent:#60a5fa;--rs:#60a5fa}}
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--fg);-webkit-text-size-adjust:100%}
 header{padding:16px 16px 8px}
@@ -83,16 +94,17 @@ details{margin:8px 16px;font-size:13px;color:var(--sub)}
 details ul{margin:6px 0;padding-left:20px}
 .archive{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .archive a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 6px}
-.list{list-style:none;margin:0;padding:0 8px 24px}
-.item{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 8px;border-bottom:1px solid var(--line);cursor:pointer;-webkit-tap-highlight-color:transparent}
-.item:active{background:var(--card)}
-.name{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.code{color:var(--sub);font-weight:400;font-size:12px;margin-right:6px}
-.price{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
-.sub{color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums}
-.chg{text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
-.up{color:var(--up)}.down{color:var(--down)}
-.warn{display:inline-block;font-size:11px;color:#b45309;border:1px solid #f59e0b;border-radius:4px;padding:0 4px;margin-left:4px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--bg);font-size:12px;color:var(--sub);font-weight:500;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line)}
+td{padding:13px 12px;border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}
+th.n,td.n{text-align:right}
+tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
+tbody tr:active{background:var(--card)}
+td.code{color:var(--sub);font-size:13px}
+td.name{font-weight:600}
+.rsb{display:inline-block;min-width:34px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
+.hot{color:var(--up);font-weight:700}
+.warn{display:inline-block;font-size:10px;color:#b45309;border:1px solid #f59e0b;border-radius:4px;padding:0 3px;margin-left:4px;vertical-align:middle}
 .empty{padding:32px 16px;color:var(--sub);text-align:center}
 #modal{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10}
 #modal.open{display:flex}
@@ -101,24 +113,32 @@ details ul{margin:6px 0;padding-left:20px}
 .mhead .ttl b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mhead .ttl span{display:block;font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 12px;font-size:15px;cursor:pointer}
-#chart{flex:1;min-height:0}
-.legend{display:flex;gap:12px;flex-wrap:wrap;padding:6px 12px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);font-size:12px}
+.btn:disabled{opacity:.35}
+.legend{display:flex;gap:10px;flex-wrap:wrap;padding:4px 12px;font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums;min-height:22px}
+.plabel{font-size:11px;color:var(--sub);padding:2px 12px 0;border-top:1px solid var(--line)}
+#chart{flex:3;min-height:0}
+#rschart{flex:1.6;min-height:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);font-size:11px}
 .stats div{color:var(--sub)}.stats b{display:block;color:var(--fg);font-size:13px;font-variant-numeric:tabular-nums}
-.links{padding:0 12px 8px;font-size:12px}.links a{color:var(--accent);margin-right:12px}
+.up{color:var(--up)}.down{color:var(--down)}
+.links{padding:4px 12px;font-size:12px}.links a{color:var(--accent);margin-right:12px}
 </style>
 </head>
 <body>
 <header>
   <h1>日本株スクリーニング</h1>
-  <div class="meta">{{DATE}} 終値時点 ・ 抽出 <b>{{COUNT}}</b> 銘柄 ／ 対象 {{UNIVERSE}}（取得 {{FETCHED}}）</div>
+  <div class="meta">{{DATE}} 終値時点 ・ 抽出 <b>{{COUNT}}</b> 銘柄 ／ ユニバース {{UNIVERSE}}（RS算出 {{FETCHED}}）</div>
 </header>
 <details><summary>スクリーニング条件・過去のレポート</summary>
   <ul>{{CONDITIONS}}</ul>
-  <div>株価は分割調整済み（配当調整なし）。<span class="warn">分割?</span> は直近に急変動があり、分割が未反映の可能性がある銘柄です。</div>
+  <div>株価は分割調整済み（配当調整なし）。<span class="warn">分割?</span> は直近に急変動があり分割未反映の可能性がある銘柄。</div>
   <div class="archive">{{ARCHIVE}}</div>
+  <div style="margin-top:6px">チャート: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:var(--accent)">TradingView Lightweight Charts</a></div>
 </details>
-<ul class="list" id="list"></ul>
+<table>
+  <thead><tr><th>コード</th><th>銘柄名</th><th class="n">RS</th><th class="n">出来高比</th></tr></thead>
+  <tbody id="list"></tbody>
+</table>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="mhead">
@@ -129,6 +149,8 @@ details ul{margin:6px 0;padding-left:20px}
   </div>
   <div class="legend" id="legend"></div>
   <div id="chart"></div>
+  <div class="plabel" id="rslabel">RSライン（株価÷TOPIX、252営業日前=100）</div>
+  <div id="rschart"></div>
   <div class="links" id="links"></div>
   <div class="stats" id="stats"></div>
 </div>
@@ -141,24 +163,23 @@ const MA_COLORS = ["#f59e0b","#8b5cf6","#06b6d4","#ec4899"];
 const fmt = (n,d=0)=> n==null||isNaN(n) ? "-" : n.toLocaleString("ja-JP",{minimumFractionDigits:d,maximumFractionDigits:d});
 const esc = x => String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const rsColor = r => r>=90?"#15803d":r>=80?"#16a34a":"#65a30d";
 
 const list = document.getElementById("list");
-if (!S.length) list.innerHTML = '<li class="empty">本日、条件に合う銘柄はありませんでした。</li>';
+if (!S.length) list.innerHTML = '<tr><td colspan="4" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>';
 S.forEach((s,i)=>{
-  const li = document.createElement("li");
-  li.className = "item";
-  const cls = s.change_pct>0?"up":s.change_pct<0?"down":"";
-  li.innerHTML = `<div class="name"><span class="code">${esc(s.code)}</span>${esc(s.name)}${s.split_warn?'<span class="warn">分割?</span>':''}</div>
-    <div class="price">${fmt(s.close,1)}</div>
-    <div class="sub">出来高 ${fmt(s.volume_ratio,1)}倍 ・ RSI ${fmt(s.rsi,0)} ・ ${esc(s.sector)}</div>
-    <div class="chg ${cls}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</div>`;
-  li.onclick = ()=>openChart(i);
-  list.appendChild(li);
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td class="code">${esc(s.code)}</td>
+    <td class="name">${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
+    <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
+    <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
+  tr.onclick = ()=>openChart(i);
+  list.appendChild(tr);
 });
 
 const modal = document.getElementById("modal");
-const el = document.getElementById("chart");
-let chart=null, cur=-1, pushed=false;
+const el = document.getElementById("chart"), el2 = document.getElementById("rschart");
+let chart=null, chart2=null, cur=-1, pushed=false;
 
 function openChart(i){
   cur=i; const s=S[i];
@@ -166,57 +187,90 @@ function openChart(i){
   document.body.style.overflow="hidden";
   if (location.hash!=="#"+s.code){ history.pushState({i}, "", "#"+s.code); pushed=true; }
   document.getElementById("mname").textContent = s.name;
-  document.getElementById("msub").textContent = `${s.code} ・ ${(s.market||"").replace(/（.*）/,"")} ・ ${s.sector||""}`;
+  const cap = s.market_cap ? ` ・ 時価総額 ${fmt(s.market_cap/1e8)}億円` : "";
+  document.getElementById("msub").textContent = `${s.code} ・ ${(s.market||"").replace(/（.*）/,"")} ・ ${s.sector||""}${cap}`;
   document.getElementById("prev").disabled = i===0;
   document.getElementById("next").disabled = i===S.length-1;
   document.getElementById("stats").innerHTML =
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
-    `<div>出来高倍率<b>${fmt(s.volume_ratio,2)}</b></div><div>RSI(14)<b>${fmt(s.rsi,1)}</b></div>`;
+    `<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`;
   document.getElementById("links").innerHTML =
-    `<a href="https://finance.yahoo.co.jp/quote/${s.code}.T" target="_blank" rel="noopener">Yahoo!ファイナンス</a>`+
-    `<a href="https://kabutan.jp/stock/?code=${s.code}" target="_blank" rel="noopener">株探</a>`;
+    `<a href="https://finance.yahoo.co.jp/quote/${esc(s.code)}.T" target="_blank" rel="noopener">Yahoo!ファイナンス</a>`+
+    `<a href="https://kabutan.jp/stock/?code=${esc(s.code)}" target="_blank" rel="noopener">株探</a>`+
+    `<a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="float:right;color:var(--sub)">Charts by TradingView</a>`;
   draw(s);
+}
+
+function baseOpts(showTime){
+  const fg=css("--fg"), line=css("--line"), bg=css("--bg");
+  return {
+    autoSize:true,
+    layout:{background:{color:bg},textColor:fg,fontSize:11,attributionLogo:false},
+    grid:{vertLines:{color:line},horzLines:{color:line}},
+    rightPriceScale:{borderColor:line,minimumWidth:84},
+    timeScale:{borderColor:line,visible:showTime},
+    crosshair:{mode:0},
+    localization:{locale:"ja-JP",dateFormat:"yyyy/MM/dd"},
+    handleScale:{axisPressedMouseMove:false},
+  };
 }
 
 function draw(s){
   if (chart){ chart.remove(); chart=null; }
-  const fg=css("--fg"), line=css("--line"), bg=css("--bg");
-  chart = LightweightCharts.createChart(el,{
-    autoSize:true,
-    layout:{background:{color:bg},textColor:fg,fontSize:11},
-    grid:{vertLines:{color:line},horzLines:{color:line}},
-    rightPriceScale:{borderColor:line,scaleMargins:{top:0.05,bottom:0.25}},
-    timeScale:{borderColor:line},
-    crosshair:{mode:0},
-    localization:{locale:"ja-JP",dateFormat:"yyyy/MM/dd"},
-  });
-  const c=s.chart, up=css("--up"), down=css("--down");
+  if (chart2){ chart2.remove(); chart2=null; }
+  const c=s.chart, n=c.t.length, up=css("--up"), down=css("--down"), rsc=css("--rs");
+
+  // 株価チャート
+  chart = LightweightCharts.createChart(el, {...baseOpts(false), rightPriceScale:{...baseOpts().rightPriceScale, scaleMargins:{top:0.05,bottom:0.22}}});
   const candles = chart.addCandlestickSeries({upColor:up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
   candles.setData(c.t.map((t,k)=>({time:t,open:c.o[k],high:c.h[k],low:c.l[k],close:c.c[k]})).filter(x=>x.open!=null&&x.close!=null));
   const vol = chart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"vol",lastValueVisible:false,priceLineVisible:false});
-  chart.priceScale("vol").applyOptions({scaleMargins:{top:0.8,bottom:0}});
+  chart.priceScale("vol").applyOptions({scaleMargins:{top:0.82,bottom:0}});
   vol.setData(c.t.map((t,k)=>({time:t,value:c.v[k],color:(c.c[k]>=c.o[k]?up:down)+"66"})));
-  const maSeries = DATA.mas.map((p,j)=>{
+  DATA.mas.forEach((p,j)=>{
     const ser = chart.addLineSeries({color:MA_COLORS[j%MA_COLORS.length],lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     ser.setData(c.t.map((t,k)=>({time:t,value:c.ma[p][k]})).filter(x=>x.value!=null));
-    return [p,ser];
   });
-  const n=c.t.length;
-  chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-120),to:n+2});
+
+  // RSラインチャート
+  chart2 = LightweightCharts.createChart(el2, {...baseOpts(true), rightPriceScale:{...baseOpts().rightPriceScale, scaleMargins:{top:0.1,bottom:0.1}}});
+  const rsSer = chart2.addLineSeries({color:rsc,lineWidth:2,priceLineVisible:false,lastValueVisible:true});
+  const rsData = (c.rs||[]).map((v,k)=>v==null?{time:c.t[k]}:{time:c.t[k],value:v});
+  rsSer.setData(rsData);
+  rsSer.createPriceLine({price:100,color:css("--sub"),lineWidth:1,lineStyle:2,axisLabelVisible:false,title:""});
+  const hiSer = chart2.addLineSeries({color:css("--sub"),lineWidth:1,lineStyle:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  hiSer.setData((c.rs_hi||[]).map((v,k)=>v==null?{time:c.t[k]}:{time:c.t[k],value:v}));
+  // 2つのチャートの表示範囲・十字線を同期
+  let syncing=false;
+  const sync=(a,b)=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{ if(!r||syncing)return; syncing=true; b.timeScale().setVisibleLogicalRange(r); syncing=false; });
+  sync(chart,chart2); sync(chart2,chart);
+  const range={from:Math.max(0,n-130),to:n+2};
+  chart.timeScale().setVisibleLogicalRange(range);
+  chart2.timeScale().setVisibleLogicalRange(range);
+
   const legend=document.getElementById("legend");
   const showLegend=k=>{
     if(k==null||k<0||k>=n) k=n-1;
-    legend.innerHTML = `<span>${c.t[k]}</span><span>始${fmt(c.o[k],1)} 高${fmt(c.h[k],1)} 安${fmt(c.l[k],1)} 終${fmt(c.c[k],1)}</span><span>出来高 ${fmt(c.v[k])}</span>`+
-      DATA.mas.map((p,j)=>`<span style="color:${MA_COLORS[j%MA_COLORS.length]}">MA${p} ${fmt(c.ma[p][k],1)}</span>`).join("");
+    legend.innerHTML = `<span>${c.t[k]}</span><span>終${fmt(c.c[k],1)}</span><span>出来高 ${fmt(c.v[k])}</span>`+
+      DATA.mas.map((p,j)=>`<span style="color:${MA_COLORS[j%MA_COLORS.length]}">MA${p} ${fmt(c.ma[p][k],0)}</span>`).join("")+
+      `<span style="color:${rsc}">RS ${fmt((c.rs||[])[k],1)}</span>`;
   };
   showLegend();
-  chart.subscribeCrosshairMove(p=>{ showLegend(p&&p.logical!=null?Math.round(p.logical):null); });
+  const onMove=(src,dst,dstSer)=>p=>{
+    const k = p&&p.logical!=null?Math.round(p.logical):null;
+    showLegend(k);
+    if(p&&p.time&&k!=null&&k>=0&&k<n){ const v = dst===chart2 ? (c.rs||[])[k] : c.c[k]; if(v!=null) dst.setCrosshairPosition(v,p.time,dstSer); }
+    else dst.clearCrosshairPosition();
+  };
+  chart.subscribeCrosshairMove(onMove(chart,chart2,rsSer));
+  chart2.subscribeCrosshairMove(onMove(chart2,chart,candles));
 }
 
 function closeChart(fromPop){
   modal.classList.remove("open");
   document.body.style.overflow="";
   if (chart){ chart.remove(); chart=null; }
+  if (chart2){ chart2.remove(); chart2=null; }
   cur=-1;
   if(fromPop) { pushed=false; return; }
   if(pushed){ pushed=false; history.back(); } else history.replaceState(null,"",location.pathname+location.search);

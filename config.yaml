@@ -1,49 +1,40 @@
 # ============================================================
 # 日本株スクリーニング 設定ファイル
-# 条件を変えたいときはこのファイルだけ編集すればOKです。
 # ============================================================
 
-# 対象銘柄
+# 対象銘柄（ユニバース）
 universe:
-  # JPXの上場銘柄一覧から抽出する市場区分（部分一致）
-  #   例: ["プライム"], ["プライム", "スタンダード"], ["プライム", "スタンダード", "グロース"]
-  markets: ["プライム"]
-  # 個別に指定したい場合はコードを列挙（markets より優先。空なら markets を使用）
+  # JPX上場銘柄一覧の市場区分（部分一致）。内国株式のみ対象
+  markets: ["プライム", "スタンダード", "グロース"]
+  # 時価総額の下限（円）。Yahoo Finance の時価総額を使用（おおよその値）
+  min_market_cap: 50000000000   # 500億円
+  # 時価総額リストを更新する間隔（日）。それまではキャッシュを使用
+  market_cap_refresh_days: 7
+  # 個別に指定したい場合はコードを列挙（指定時は時価総額フィルタを使わない。テスト用）
   codes: []
 
 # 株価データ
 data:
-  period: "2y"        # 取得期間（200日線などを計算するため1年以上を推奨）
-  batch_size: 200     # yfinanceで一度に取得する銘柄数
+  period: "2y"        # 取得期間（RS計算に252営業日＋チャート表示分が必要）
+  batch_size: 200
+  # RSラインの分母（TOPIX）。Yahoo に TOPIX 指数が無いため TOPIX連動ETF で代用
+  benchmark: "1306"
 
-# スクリーニング条件（すべて満たした銘柄が抽出されます＝AND条件）
-# 使える type:
-#   min_price        : 終値が value 以上
-#   min_turnover     : 直近 days 日の平均売買代金（円）が value 以上
-#   above_ma         : 終値が period 日移動平均より上
-#   ma_cross         : 短期線(short)が長期線(long)を直近 within 日以内に上抜け（ゴールデンクロス）
-#   volume_spike     : 当日出来高が直近 days 日平均の ratio 倍以上
-#   rsi_range        : RSI(period) が min〜max の範囲
-#   new_high         : 終値が直近 days 日の最高値を更新
-conditions:
-  - type: min_price
-    value: 100
-  - type: min_turnover
-    days: 20
-    value: 100000000      # 1億円
-  - type: above_ma
-    period: 25
-  - type: volume_spike
-    days: 20
-    ratio: 2.0
-  - type: rsi_range
-    period: 14
-    min: 40
-    max: 75
+# スクリーニング（1 → 2 の順に適用）
+screening:
+  # 1. RSレーティング
+  rs_rating_min: 70
+  rs_weights:          # 期間（営業日）: 重み
+    63: 0.4            # 3か月
+    126: 0.2           # 6か月
+    189: 0.2           # 9か月
+    252: 0.2           # 12か月
+  # 2. RSライン（株価 ÷ TOPIX）が直近 N 営業日の高値を更新
+  rs_line_high_days: 252
+  # 出来高比 = 当日出来高 ÷ 直近 N 日（当日を除く）平均出来高
+  volume_avg_days: 50
 
-# 並び順（抽出銘柄の表示順）: volume_ratio / change_pct / turnover / rsi
-sort_by: volume_ratio
-max_results: 100
+max_results: 200
 
 # 分割未反映チェック: 直近 lookback 日で1日の変動率がこの値(%)を超えた銘柄に警告マーク
 split_check:
@@ -52,6 +43,8 @@ split_check:
 
 # レポート
 report:
-  chart_days: 250              # チャートに表示する日数
-  moving_averages: [5, 25, 75] # チャートに重ねる移動平均線
-  keep_archives: 60            # 過去レポートを何日分残すか
+  name_max_chars: 6             # 一覧での銘柄名の最大文字数
+  chart_days: 250               # チャートに表示する日数
+  moving_averages: [10, 21, 50] # 株価チャートに重ねる移動平均線
+  rs_base_days: 252             # RSラインの基準（N営業日前 = 100）
+  keep_archives: 60             # 過去レポートを何日分残すか

@@ -11,7 +11,6 @@ import argparse
 import datetime as dt
 import json
 import logging
-import math
 import shutil
 import sys
 from pathlib import Path
@@ -20,7 +19,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yaml
 
-from screener import conditions as cond
+from screener import rs
 from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
 from screener.report import build_report, write_site
@@ -34,33 +33,57 @@ JST = ZoneInfo("Asia/Tokyo")
 log = logging.getLogger("screener")
 
 
-def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], cfg: dict,
-           as_of: dt.date) -> list[dict]:
-    conds = cfg.get("conditions", [])
-    sc = cfg.get("split_check", {})
-    rows = []
-    for _, u in universe.iterrows():
-        df = prices.get(u["code"])
-        if df is None or len(df) < 30:
+def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Series,
+           cfg: dict, as_of: dt.date) -> tuple[list[dict], dict[str, pd.Series], int]:
+    """1. RSレーティング ≥ 下限 → 2. RSラインが52週高値更新 の順に絞り込む。
+
+    戻り値: (抽出銘柄, 抽出銘柄のRSライン, RSレーティングを計算できた銘柄数)
+    """
+    sc = cfg.get("screening", {})
+    weights = {int(k): float(v) for k, v in (sc.get("rs_weights") or
+               {63: 0.4, 126: 0.2, 189: 0.2, 252: 0.2}).items()}
+    split_cfg = cfg.get("split_check", {})
+    base_days = cfg.get("report", {}).get("rs_base_days", 252)
+
+    # 当日データがある銘柄だけでRSスコアを計算し、ユニバース内で順位付け
+    scores = {}
+    for code in universe["code"]:
+        df = prices.get(code)
+        if df is None or df.index[-1].date() != as_of:
             continue
-        # 当日のデータが無い銘柄（売買停止・未更新）は対象外
-        if df.index[-1].date() != as_of:
+        scores[code] = rs.rs_score(df["Close"], weights)
+    ratings = rs.rs_ratings(pd.Series(scores, dtype=float))
+    log.info("RSレーティング算出: %d 銘柄（データ不足 %d）", len(ratings), len(scores) - len(ratings))
+
+    info = universe.set_index("code")
+    rows, lines = [], {}
+    stage1 = 0
+    for code, rating in ratings.items():
+        if rating < sc.get("rs_rating_min", 70):
             continue
-        try:
-            if not cond.evaluate(df, conds):
-                continue
-        except Exception as e:  # noqa: BLE001
-            log.warning("%s 判定エラー: %s", u["code"], e)
+        stage1 += 1
+        df = prices[code]
+        line = rs.rs_line(df["Close"], bench)
+        if not rs.rs_line_new_high(line, sc.get("rs_line_high_days", 252)):
             continue
-        m = cond.metrics(df)
+        u = info.loc[code]
+        close = df["Close"]
         rows.append({
-            "code": u["code"], "name": u["name"], "market": u["market"], "sector": u["sector"],
-            **m,
-            "split_warn": cond.split_suspect(df, sc.get("threshold_pct", 40), sc.get("lookback", 10)),
+            "code": code, "name": u["name"], "market": u["market"], "sector": u["sector"],
+            "market_cap": None if pd.isna(u["market_cap"]) else float(u["market_cap"]),
+            "rs_rating": int(rating),
+            "rs_score": round(float(scores[code]) * 100, 2),
+            "volume_ratio": rs.volume_ratio(df["Volume"], sc.get("volume_avg_days", 50)),
+            "close": float(close.iloc[-1]),
+            "change_pct": float((close.iloc[-1] / close.iloc[-2] - 1) * 100) if len(close) > 1 else 0.0,
+            "split_warn": rs.split_suspect(close, split_cfg.get("threshold_pct", 40),
+                                           split_cfg.get("lookback", 10)),
         })
-    key = cfg.get("sort_by", "volume_ratio")
-    rows.sort(key=lambda r: (-r[key] if r.get(key) is not None and not math.isnan(r[key]) else math.inf))
-    return rows[: cfg.get("max_results", 100)]
+        lines[code] = rs.normalize(line, base_days)
+    log.info("1. RS≥%s: %d 銘柄 → 2. RSライン52週高値: %d 銘柄",
+             sc.get("rs_rating_min", 70), stage1, len(rows))
+    rows.sort(key=lambda r: (-r["rs_rating"], -r["rs_score"]))
+    return rows[: cfg.get("max_results", 200)], lines, len(ratings)
 
 
 def prune_archives(site: Path, keep: int) -> None:
@@ -88,12 +111,14 @@ def main() -> int:
         log.info("%s は休場日のためスキップします", today)
         return 0
 
-    universe = select_universe(cfg.get("universe", {}))
+    universe = select_universe(cfg.get("universe", {}), SITE / "cache" / "market_cap.csv")
     data_cfg = cfg.get("data", {})
-    prices = fetch_prices(universe["code"].tolist(), data_cfg.get("period", "2y"),
+    bench_code = str(data_cfg.get("benchmark", "1306"))
+    prices = fetch_prices(universe["code"].tolist() + [bench_code], data_cfg.get("period", "2y"),
                           data_cfg.get("batch_size", 200))
-    if not prices:
-        log.error("株価を1件も取得できませんでした")
+    bench_df = prices.pop(bench_code, None)
+    if bench_df is None or not prices:
+        log.error("株価（またはベンチマーク %s）を取得できませんでした", bench_code)
         return 1
 
     # 基準日 = 取得できたデータの最新日（当日分が未反映ならその前営業日）
@@ -101,7 +126,7 @@ def main() -> int:
     if latest != today:
         log.warning("最新データ日 %s が基準日 %s と異なります", latest, today)
     as_of = latest
-    rows = screen(universe, prices, cfg, as_of)
+    rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
     log.info("抽出: %d 銘柄", len(rows))
 
     date_str = as_of.isoformat()
@@ -111,9 +136,17 @@ def main() -> int:
 
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
-    texts = [cond.describe(c) for c in cfg.get("conditions", [])]
-    common = dict(date_str=date_str, rows=rows, prices=prices, condition_texts=texts,
-                  universe_count=len(universe), fetched_count=len(prices), cfg=cfg,
+    ucfg, sc = cfg.get("universe", {}), cfg.get("screening", {})
+    texts = [
+        f"ユニバース: {'・'.join(ucfg.get('markets', []))}（内国株式）、"
+        f"時価総額 {ucfg.get('min_market_cap', 5e10) / 1e8:,.0f}億円以上（{ucfg.get('market_cap_refresh_days', 7)}日ごとに更新）",
+        f"1. RSレーティング {sc.get('rs_rating_min', 70)} 以上"
+        "（0.4×3か月＋0.2×6か月＋0.2×9か月＋0.2×12か月 騰落率をユニバース内で1〜99に順位付け）",
+        f"2. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
+        f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均",
+    ]
+    common = dict(date_str=date_str, rows=rows, prices=prices, rs_lines=lines, condition_texts=texts,
+                  universe_count=len(universe), fetched_count=rated, cfg=cfg,
                   archive_dates=archive_dates)
     write_site(SITE, date_str,
                build_report(**common, asset_prefix=""),
