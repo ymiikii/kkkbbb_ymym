@@ -23,7 +23,7 @@ DEFAULTS = {
     "vol_pct_rank": 20.0,       # c. 値幅・ATRが過去1年の下位この%以内なら満点
     "volume_avg_days": 50,
     "breakout_volume": 1.5,     # d. 出来高が50日平均のこの倍以上でブレイク
-    "min_score": 0.7,
+    "min_score": 0.6,
     # 重み（合計100）。重要度 高: 最後の収縮・値動き・出来高 / 中: 漸減・高値横ばい / 低: 回数・最初の収縮・安値切り上げ
     "weights": {
         "last_depth": 20,       # 高  最後の収縮が10%以内
