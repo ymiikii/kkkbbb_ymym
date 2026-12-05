@@ -95,14 +95,15 @@ details ul{margin:6px 0;padding-left:20px}
 .archive{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .archive a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 6px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th{position:sticky;top:0;background:var(--bg);font-size:12px;color:var(--sub);font-weight:500;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line)}
-td{padding:13px 12px;border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}
+th{position:sticky;top:0;background:var(--bg);font-size:11px;line-height:1.25;color:var(--sub);font-weight:500;text-align:left;padding:6px 5px;border-bottom:1px solid var(--line);vertical-align:bottom}
+td{padding:12px 5px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
+th:first-child,td:first-child{padding-left:10px}th:last-child,td:last-child{padding-right:10px}
 th.n,td.n{text-align:right}
 tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
 tbody tr:active{background:var(--card)}
-td.code{color:var(--sub);font-size:13px}
+td.code{color:var(--sub);font-size:12px}
 td.name{font-weight:600}
-.rsb{display:inline-block;min-width:34px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
+.rsb{display:inline-block;min-width:30px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
 .hot{color:var(--up);font-weight:700}
 .warn{display:inline-block;font-size:10px;color:#b45309;border:1px solid #f59e0b;border-radius:4px;padding:0 3px;margin-left:4px;vertical-align:middle}
 .empty{padding:32px 16px;color:var(--sub);text-align:center}
@@ -120,7 +121,7 @@ td.name{font-weight:600}
 #rschart{flex:1.6;min-height:0}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);font-size:11px}
 .stats div{color:var(--sub)}.stats b{display:block;color:var(--fg);font-size:13px;font-variant-numeric:tabular-nums}
-.up{color:var(--up)}.down{color:var(--down)}
+.up,.stats b.up{color:var(--up)}.down,.stats b.down{color:var(--down)}
 .links{padding:4px 12px;font-size:12px}.links a{color:var(--accent);margin-right:12px}
 </style>
 </head>
@@ -136,7 +137,7 @@ td.name{font-weight:600}
   <div style="margin-top:6px">チャート: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:var(--accent)">TradingView Lightweight Charts</a></div>
 </details>
 <table>
-  <thead><tr><th>コード</th><th>銘柄名</th><th class="n">RS</th><th class="n">出来高比</th></tr></thead>
+  <thead><tr><th>コード</th><th>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">RS高値<br>日ぶり</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list"></tbody>
 </table>
 
@@ -166,13 +167,15 @@ const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).
 const rsColor = r => r>=90?"#15803d":r>=80?"#16a34a":"#65a30d";
 
 const list = document.getElementById("list");
-if (!S.length) list.innerHTML = '<tr><td colspan="4" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>';
+if (!S.length) list.innerHTML = '<tr><td colspan="6" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>';
 S.forEach((s,i)=>{
   const tr = document.createElement("tr");
   tr.innerHTML = `<td class="code">${esc(s.code)}</td>
     <td class="name">${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
     <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
-    <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
+    <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>
+    <td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>
+    <td class="n ${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</td>`;
   tr.onclick = ()=>openChart(i);
   list.appendChild(tr);
 });
@@ -193,7 +196,10 @@ function openChart(i){
   document.getElementById("next").disabled = i===S.length-1;
   document.getElementById("stats").innerHTML =
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
-    `<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`;
+    `<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`+
+    `<div>RS高値更新<b>${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`+
+    `<div>営業益YoY<b class="${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</b></div>`+
+    `<div style="grid-column:span 2">決算期<b>${s.op_period?esc(s.op_period.replace("-","/"))+"期（四半期）":"-"}</b></div>`;
   document.getElementById("links").innerHTML =
     `<a href="https://finance.yahoo.co.jp/quote/${esc(s.code)}.T" target="_blank" rel="noopener">Yahoo!ファイナンス</a>`+
     `<a href="https://kabutan.jp/stock/?code=${esc(s.code)}" target="_blank" rel="noopener">株探</a>`+

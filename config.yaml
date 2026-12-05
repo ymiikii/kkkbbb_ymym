@@ -15,7 +15,7 @@ universe:
 
 # 株価データ
 data:
-  period: "2y"        # 取得期間（RS計算に252営業日＋チャート表示分が必要）
+  period: "3y"        # 取得期間（RS計算に252営業日、「何日ぶり」を遡るためにさらに1年分）
   batch_size: 200
   # RSラインの分母（TOPIX）。Yahoo に TOPIX 指数が無いため TOPIX連動ETF で代用
   benchmark: "1306"

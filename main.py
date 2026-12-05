@@ -20,6 +20,7 @@ import pandas as pd
 import yaml
 
 from screener import rs
+from screener.fundamentals import op_income_yoy
 from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
 from screener.report import build_report, write_site
@@ -68,11 +69,14 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
             continue
         u = info.loc[code]
         close = df["Close"]
+        since, capped = rs.days_since_prev_high(line, sc.get("rs_line_high_days", 252))
         rows.append({
             "code": code, "name": u["name"], "market": u["market"], "sector": u["sector"],
             "market_cap": None if pd.isna(u["market_cap"]) else float(u["market_cap"]),
             "rs_rating": int(rating),
             "rs_score": round(float(scores[code]) * 100, 2),
+            "rs_high_days": since,
+            "rs_high_days_capped": capped,
             "volume_ratio": rs.volume_ratio(df["Volume"], sc.get("volume_avg_days", 50)),
             "close": float(close.iloc[-1]),
             "change_pct": float((close.iloc[-1] / close.iloc[-2] - 1) * 100) if len(close) > 1 else 0.0,
@@ -82,8 +86,13 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
         lines[code] = rs.normalize(line, base_days)
     log.info("1. RS≥%s: %d 銘柄 → 2. RSライン52週高値: %d 銘柄",
              sc.get("rs_rating_min", 70), stage1, len(rows))
-    rows.sort(key=lambda r: (-r["rs_rating"], -r["rs_score"]))
-    return rows[: cfg.get("max_results", 200)], lines, len(ratings)
+    # 並び順: RSライン高値更新が何日ぶりか（大きい順）→ RSレーティング
+    rows.sort(key=lambda r: (-(r["rs_high_days"] or 0), -r["rs_rating"]))
+    rows = rows[: cfg.get("max_results", 200)]
+    for r in rows:
+        f = op_income_yoy(r["code"])
+        r["op_yoy"], r["op_yoy_label"], r["op_period"] = f["yoy"], f["label"], f["period"]
+    return rows, lines, len(ratings)
 
 
 def prune_archives(site: Path, keep: int) -> None:
@@ -143,7 +152,9 @@ def main() -> int:
         f"1. RSレーティング {sc.get('rs_rating_min', 70)} 以上"
         "（0.4×3か月＋0.2×6か月＋0.2×9か月＋0.2×12か月 騰落率をユニバース内で1〜99に順位付け）",
         f"2. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
-        f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均",
+        f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均（当日除く）",
+        "RS高値日ぶり = 前回RSラインが52週高値を更新した日から何営業日ぶりの更新か（「+」はデータ内に前回更新なし＝それ以上）。この値の大きい順に表示",
+        "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
     ]
     common = dict(date_str=date_str, rows=rows, prices=prices, rs_lines=lines, condition_texts=texts,
                   universe_count=len(universe), fetched_count=rated, cfg=cfg,

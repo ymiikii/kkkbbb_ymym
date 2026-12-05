@@ -67,3 +67,21 @@ def split_suspect(close: pd.Series, threshold_pct: float = 40, lookback: int = 1
     """分割未反映の疑い: 直近で1日の変動率が閾値を超えた。"""
     ret = close.pct_change().tail(lookback).abs() * 100
     return bool((ret > threshold_pct).any())
+
+
+def days_since_prev_high(line: pd.Series, days: int = 252) -> tuple[int | None, bool]:
+    """当日の52週高値更新が「何営業日ぶり」か。
+
+    前回RSラインが直近 days 営業日の高値を更新した日から当日までの営業日数を返す。
+    データ内に前回の更新が見つからない場合は (遡れた日数, True) を返す（「N日以上」の意味）。
+    """
+    s = line.dropna()
+    hi = s.rolling(days, min_periods=days).max()
+    is_high = (s >= hi) & hi.notna()
+    flags = is_high.to_numpy()
+    n = len(flags)
+    for k in range(n - 2, -1, -1):
+        if flags[k]:
+            return n - 1 - k, False
+    valid = int(hi.notna().sum())
+    return (valid - 1 if valid > 0 else None), True
