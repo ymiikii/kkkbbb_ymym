@@ -41,6 +41,34 @@ screening:
   # 出来高比 = 当日出来高 ÷ 直近 N 日（当日を除く）平均出来高
   volume_avg_days: 50
 
+# ボラティリティ収縮（VCP）: 2.トレンドテンプレート通過銘柄が対象
+# a〜c は前日までの株価で 0〜1 に採点し重み付き合計。d（ブレイク判定）は当日の株価
+vcp:
+  min_score: 0.8              # 表示するスコアの下限
+  # a. スイング検出
+  zigzag_pct: 5.0             # この%以上の反転で高値・安値を確定
+  base_lookback: 250          # ベースの起点（最高値）を探す期間（営業日）
+  # b. 収縮
+  min_contractions: 2
+  max_contractions: 6
+  shrink_ratio: 0.75          # 前回の収縮のこの倍率以下なら満点（1.0で0点）
+  first_max_pct: 35.0         # 最初の収縮（+15%で0点）
+  last_max_pct: 10.0          # 最後の収縮（2倍で0点）
+  highs_flat_pct: 5.0         # 収縮の高値のばらつき（3倍で0点）
+  # c. 出来高・ボラティリティ
+  dryup_ratio: 0.7            # 最後の収縮の平均出来高 ÷ 50日平均（1.0で0点）
+  vol_pct_rank: 20.0          # 10日値幅・ATR・BB幅の過去1年での順位（下位50%で0点）
+  # d. ブレイク
+  breakout_volume: 1.5        # 出来高が50日平均のこの倍以上
+  # 重み（合計1）
+  weights:
+    count: 0.10               # 収縮が2〜6回
+    shrinking: 0.20           # 各収縮が前回より浅い
+    depth: 0.15               # 最初35%以内・最後10%以内
+    structure: 0.15           # 安値切り上げ・高値横ばい
+    volume_dryup: 0.20        # 最後の収縮で出来高が細る
+    volatility: 0.20          # 値幅・ATR・BB幅が過去1年の下位20%
+
 max_results: 200
 
 # 分割未反映チェック: 直近 lookback 日で1日の変動率がこの値(%)を超えた銘柄に警告マーク

@@ -35,25 +35,26 @@ def _chart_payload(df: pd.DataFrame, line: pd.Series | None, days: int, mas: lis
     return out
 
 
-def build_report(date_str: str, rows: list[dict], prices: dict[str, pd.DataFrame],
-                 rs_lines: dict[str, pd.Series], condition_texts: list[str],
-                 universe_count: int, fetched_count: int, cfg: dict,
-                 archive_dates: list[str], asset_prefix: str) -> str:
+def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict],
+                 prices: dict[str, pd.DataFrame], rs_lines: dict[str, pd.Series],
+                 condition_texts: list[str], universe_count: int, fetched_count: int,
+                 cfg: dict, archive_dates: list[str], asset_prefix: str) -> str:
     rep = cfg.get("report", {})
     days = rep.get("chart_days", 250)
     mas = rep.get("moving_averages", [10, 21, 50])
     nmax = rep.get("name_max_chars", 6)
 
-    stocks = []
-    for r in rows:
-        stocks.append({
-            **r,
-            "short": r["name"][:nmax],
-            "chart": _chart_payload(prices[r["code"]], rs_lines.get(r["code"]), days, mas),
-        })
-
-    data_json = json.dumps({"stocks": stocks, "mas": mas}, ensure_ascii=False,
-                           separators=(",", ":")).replace("</", "<\\/")
+    # 2つのリストで同じ銘柄が出てもチャートデータは1つにまとめる
+    stocks: dict[str, dict] = {}
+    for r in rows + vcp_rows:
+        code = r["code"]
+        if code not in stocks:
+            stocks[code] = {"short": r["name"][:nmax],
+                            "chart": _chart_payload(prices[code], rs_lines.get(code), days, mas)}
+        stocks[code].update(r)
+    data = {"stocks": stocks, "mas": mas,
+            "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows]}}
+    data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     cond_html = "".join(f"<li>{html.escape(t)}</li>" for t in condition_texts)
     archive_html = "".join(
@@ -62,6 +63,8 @@ def build_report(date_str: str, rows: list[dict], prices: dict[str, pd.DataFrame
 
     return TEMPLATE.replace("{{DATE}}", html.escape(date_str)) \
         .replace("{{COUNT}}", str(len(rows))) \
+        .replace("{{VCOUNT}}", str(len(vcp_rows))) \
+        .replace("{{VMIN}}", str(cfg.get("vcp", {}).get("min_score", 0.8))) \
         .replace("{{UNIVERSE}}", f"{universe_count:,}") \
         .replace("{{FETCHED}}", f"{fetched_count:,}") \
         .replace("{{CONDITIONS}}", cond_html) \
@@ -96,17 +99,21 @@ details ul{margin:6px 0;padding-left:20px}
 .archive a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 6px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th{position:sticky;top:0;background:var(--bg);font-size:11px;line-height:1.25;color:var(--sub);font-weight:500;text-align:left;padding:6px 5px;border-bottom:1px solid var(--line);vertical-align:bottom}
-td{padding:12px 5px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
+td{padding:8px 5px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
 th:first-child,td:first-child{padding-left:10px}th:last-child,td:last-child{padding-right:10px}
 th.n,td.n{text-align:right}
 tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
 tbody tr:active{background:var(--card)}
-td.code{color:var(--sub);font-size:12px}
+td.name .code{display:block;color:var(--sub);font-size:11px;font-weight:400;line-height:1.2}
 td.name{font-weight:600}
 .rsb{display:inline-block;min-width:30px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
 .hot{color:var(--up);font-weight:700}
 .warn{display:inline-block;font-size:10px;color:#b45309;border:1px solid #f59e0b;border-radius:4px;padding:0 3px;margin-left:4px;vertical-align:middle}
-.empty{padding:32px 16px;color:var(--sub);text-align:center}
+.empty{padding:20px 16px;color:var(--sub);text-align:center;white-space:normal}
+h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);font-weight:400;margin-left:6px}
+.note{font-size:11px;color:var(--sub);padding:6px 10px 28px;margin:0;line-height:1.9}
+.st{display:inline-block;font-size:11px;border-radius:5px;padding:1px 5px;font-weight:600;white-space:nowrap}
+.st-b{background:var(--up);color:#fff}.st-u{background:#f59e0b;color:#fff}.st-p{background:var(--card);color:var(--sub);border:1px solid var(--line)}
 #modal{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10}
 #modal.open{display:flex}
 .mhead{display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line)}
@@ -128,7 +135,7 @@ td.name{font-weight:600}
 <body>
 <header>
   <h1>日本株スクリーニング</h1>
-  <div class="meta">{{DATE}} 終値時点 ・ 抽出 <b>{{COUNT}}</b> 銘柄 ／ ユニバース {{UNIVERSE}}（RS算出 {{FETCHED}}）</div>
+  <div class="meta">{{DATE}} 終値時点 ・ ユニバース {{UNIVERSE}}（RS算出 {{FETCHED}}）</div>
 </header>
 <details><summary>スクリーニング条件・過去のレポート</summary>
   <ul>{{CONDITIONS}}</ul>
@@ -136,10 +143,17 @@ td.name{font-weight:600}
   <div class="archive">{{ARCHIVE}}</div>
   <div style="margin-top:6px">チャート: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:var(--accent)">TradingView Lightweight Charts</a></div>
 </details>
+<h2>RSライン52週高値更新 <small>{{COUNT}} 銘柄</small></h2>
 <table>
-  <thead><tr><th>コード</th><th>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">RS高値<br>日ぶり</th><th class="n">営業益<br>YoY</th></tr></thead>
-  <tbody id="list"></tbody>
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">RS高値<br>日ぶり</th><th class="n">営業益<br>YoY</th></tr></thead>
+  <tbody id="list-rs"></tbody>
 </table>
+<h2>ボラティリティ収縮（VCP） <small>スコア{{VMIN}}以上 {{VCOUNT}} 銘柄</small></h2>
+<table>
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">スコア</th><th>状態</th><th class="n">営業益<br>YoY</th></tr></thead>
+  <tbody id="list-vcp"></tbody>
+</table>
+<p class="note">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="mhead">
@@ -166,38 +180,52 @@ const esc = x => String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const rsColor = r => r>=90?"#15803d":r>=80?"#16a34a":"#65a30d";
 
-const list = document.getElementById("list");
-if (!S.length) list.innerHTML = '<tr><td colspan="6" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>';
-S.forEach((s,i)=>{
-  const tr = document.createElement("tr");
-  tr.innerHTML = `<td class="code">${esc(s.code)}</td>
-    <td class="name">${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
+const LISTS = DATA.lists;
+const yoyCell = s => `<td class="n ${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</td>`;
+const stBadge = st => st==="ブレイク"?'<span class="st st-b">ブレイク</span>':st&&st.startsWith("上抜け")?'<span class="st st-u">上抜け*</span>':'<span class="st st-p">ピボット中</span>';
+function head(s){
+  return `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
     <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
-    <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>
-    <td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>
-    <td class="n ${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</td>`;
-  tr.onclick = ()=>openChart(i);
-  list.appendChild(tr);
-});
+    <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
+}
+const CELLS = {
+  rs: s => head(s) + `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>` + yoyCell(s),
+  vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
+};
+for (const name of ["rs","vcp"]) {
+  const tb = document.getElementById("list-"+name);
+  const codes = LISTS[name];
+  if (!codes.length) tb.innerHTML = `<tr><td colspan="6" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>`;
+  codes.forEach((code,i)=>{
+    const tr = document.createElement("tr");
+    tr.innerHTML = CELLS[name](S[code]);
+    tr.onclick = ()=>openChart(name,i);
+    tb.appendChild(tr);
+  });
+}
 
 const modal = document.getElementById("modal");
 const el = document.getElementById("chart"), el2 = document.getElementById("rschart");
-let chart=null, chart2=null, cur=-1, pushed=false;
+let chart=null, chart2=null, curList=null, cur=-1, pushed=false;
 
-function openChart(i){
-  cur=i; const s=S[i];
+function openChart(name,i){
+  curList=name; cur=i; const s=S[LISTS[name][i]];
   modal.classList.add("open");
   document.body.style.overflow="hidden";
-  if (location.hash!=="#"+s.code){ history.pushState({i}, "", "#"+s.code); pushed=true; }
+  const h="#"+name+"-"+s.code;
+  if (location.hash!==h){ history.pushState({name,i}, "", h); pushed=true; }
   document.getElementById("mname").textContent = s.name;
   const cap = s.market_cap ? ` ・ 時価総額 ${fmt(s.market_cap/1e8)}億円` : "";
   document.getElementById("msub").textContent = `${s.code} ・ ${(s.market||"").replace(/（.*）/,"")} ・ ${s.sector||""}${cap}`;
   document.getElementById("prev").disabled = i===0;
-  document.getElementById("next").disabled = i===S.length-1;
+  document.getElementById("next").disabled = i===LISTS[name].length-1;
   document.getElementById("stats").innerHTML =
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
     `<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`+
-    `<div>RS高値更新<b>${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`+
+    (s.rs_high_days!=null?`<div>RS高値更新<b>${s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`:"")+
+    (s.vcp_score!=null?`<div>VCPスコア<b>${fmt(s.vcp_score,2)}</b></div><div>状態<b>${esc(s.vcp_status)}</b></div><div>ピボット<b>${fmt(s.vcp_pivot,1)}</b></div>`+
+      `<div style="grid-column:span 2">収縮<b>${(s.vcp_contractions||[]).map(c=>c.depth.toFixed(1)+"%").join(" → ")}</b></div>`+
+      `<div style="grid-column:span 4;font-size:10px">内訳 回数${fmt(s.vcp_parts.count,2)} 浅く${fmt(s.vcp_parts.shrinking,2)} 深さ${fmt(s.vcp_parts.depth,2)} 構造${fmt(s.vcp_parts.structure,2)} 出来高${fmt(s.vcp_parts.volume_dryup,2)} 値動き${fmt(s.vcp_parts.volatility,2)}</div>`:"")+
     `<div>営業益YoY<b class="${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</b></div>`+
     `<div style="grid-column:span 2">決算期<b>${s.op_period?esc(s.op_period.replace("-","/"))+"期（四半期）":"-"}</b></div>`;
   document.getElementById("links").innerHTML =
@@ -238,6 +266,17 @@ function draw(s){
     ser.setData(c.t.map((t,k)=>({time:t,value:c.ma[p][k]})).filter(x=>x.value!=null));
   });
 
+  // VCP: ピボットと転換点
+  if (s.vcp_pivot!=null){
+    candles.createPriceLine({price:s.vcp_pivot,color:"#f59e0b",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"ピボット"});
+    const first=c.t[0];
+    const depth={}; (s.vcp_contractions||[]).forEach(x=>{depth[x.to]=x.depth;});
+    const mk=(s.vcp_swings||[]).filter(w=>w.t>=first).map(w=>w.k==="H"
+      ?{time:w.t,position:"aboveBar",color:"#f59e0b",shape:"arrowDown",text:""}
+      :{time:w.t,position:"belowBar",color:"#f59e0b",shape:"arrowUp",text:depth[w.t]!=null?"-"+depth[w.t].toFixed(1)+"%":""});
+    candles.setMarkers(mk);
+  }
+
   // RSラインチャート
   chart2 = LightweightCharts.createChart(el2, {...baseOpts(true), rightPriceScale:{...baseOpts().rightPriceScale, scaleMargins:{top:0.1,bottom:0.1}}});
   const rsSer = chart2.addLineSeries({color:rsc,lineWidth:2,priceLineVisible:false,lastValueVisible:true});
@@ -250,7 +289,12 @@ function draw(s){
   let syncing=false;
   const sync=(a,b)=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{ if(!r||syncing)return; syncing=true; b.timeScale().setVisibleLogicalRange(r); syncing=false; });
   sync(chart,chart2); sync(chart2,chart);
-  const range={from:Math.max(0,n-130),to:n+2};
+  let from=n-130;
+  if (curList==="vcp" && s.vcp_swings && s.vcp_swings.length){
+    const k0=c.t.indexOf(s.vcp_swings[0].t);
+    if (k0>=0) from=Math.min(Math.max(k0-20, n-250), n-60);   // ベース起点の少し前から、最低60本
+  }
+  const range={from:Math.max(0,from),to:n+2};
   chart.timeScale().setVisibleLogicalRange(range);
   chart2.timeScale().setVisibleLogicalRange(range);
 
@@ -277,20 +321,21 @@ function closeChart(fromPop){
   document.body.style.overflow="";
   if (chart){ chart.remove(); chart=null; }
   if (chart2){ chart2.remove(); chart2=null; }
-  cur=-1;
+  cur=-1; curList=null;
   if(fromPop) { pushed=false; return; }
   if(pushed){ pushed=false; history.back(); } else history.replaceState(null,"",location.pathname+location.search);
 }
-function move(d){ const j=cur+d; if(j>=0&&j<S.length){ history.replaceState({i:j},"","#"+S[j].code); openChart(j);} }
+function move(d){ const j=cur+d, L=LISTS[curList]; if(j>=0&&j<L.length){ history.replaceState({name:curList,i:j},"","#"+curList+"-"+L[j]); openChart(curList,j);} }
+function fromHash(){
+  const m=location.hash.match(/^#(rs|vcp)-(.+)$/); if(!m) return null;
+  const i=LISTS[m[1]].indexOf(decodeURIComponent(m[2])); return i>=0?[m[1],i]:null;
+}
 document.getElementById("close").onclick=()=>closeChart(false);
 document.getElementById("prev").onclick=()=>move(-1);
 document.getElementById("next").onclick=()=>move(1);
 document.addEventListener("keydown",e=>{ if(cur<0)return; if(e.key==="Escape")closeChart(false); if(e.key==="ArrowLeft")move(-1); if(e.key==="ArrowRight")move(1); });
-window.addEventListener("popstate",()=>{
-  const i=S.findIndex(s=>"#"+s.code===location.hash);
-  if(i>=0) openChart(i); else if(cur>=0) closeChart(true);
-});
-if(location.hash){ const i=S.findIndex(s=>"#"+s.code===location.hash); if(i>=0) openChart(i); }
+window.addEventListener("popstate",()=>{ const h=fromHash(); if(h) openChart(...h); else if(cur>=0) closeChart(true); });
+{ const h=fromHash(); if(h) openChart(...h); }
 </script>
 </body>
 </html>

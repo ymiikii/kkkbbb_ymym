@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yaml
 
-from screener import rs
+from screener import rs, vcp
 from screener.trend import trend_template
 from screener.fundamentals import op_income_yoy
 from screener.fetch import fetch_prices
@@ -58,8 +58,27 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
     log.info("RSレーティング算出: %d 銘柄（データ不足 %d）", len(ratings), len(scores) - len(ratings))
 
     info = universe.set_index("code")
-    rows, lines = [], {}
+    vcp_cfg = cfg.get("vcp") or {}
+    vcp_min = float(vcp_cfg.get("min_score", 0.8))
+
+    def base_row(code: str, rating: int, df: pd.DataFrame) -> dict:
+        u = info.loc[code]
+        close = df["Close"]
+        return {
+            "code": code, "name": u["name"], "market": u["market"], "sector": u["sector"],
+            "market_cap": None if pd.isna(u["market_cap"]) else float(u["market_cap"]),
+            "rs_rating": int(rating),
+            "rs_score": round(float(scores[code]) * 100, 2),
+            "volume_ratio": rs.volume_ratio(df["Volume"], sc.get("volume_avg_days", 50)),
+            "close": float(close.iloc[-1]),
+            "change_pct": float((close.iloc[-1] / close.iloc[-2] - 1) * 100) if len(close) > 1 else 0.0,
+            "split_warn": rs.split_suspect(close, split_cfg.get("threshold_pct", 40),
+                                           split_cfg.get("lookback", 10)),
+        }
+
+    rows, vcp_rows, lines = [], [], {}
     stage1 = stage2 = 0
+    vcp_scores = []
     for code, rating in ratings.items():
         # 1. RSレーティング
         if rating < sc.get("rs_rating_min", 70):
@@ -70,36 +89,56 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
         if not trend_template(df, sc.get("trend_template")):
             continue
         stage2 += 1
-        # 3. RSラインの52週高値更新
         line = rs.rs_line(df["Close"], bench)
-        if not rs.rs_line_new_high(line, sc.get("rs_line_high_days", 252)):
-            continue
-        u = info.loc[code]
-        close = df["Close"]
-        since, capped = rs.days_since_prev_high(line, sc.get("rs_line_high_days", 252))
-        rows.append({
-            "code": code, "name": u["name"], "market": u["market"], "sector": u["sector"],
-            "market_cap": None if pd.isna(u["market_cap"]) else float(u["market_cap"]),
-            "rs_rating": int(rating),
-            "rs_score": round(float(scores[code]) * 100, 2),
-            "rs_high_days": since,
-            "rs_high_days_capped": capped,
-            "volume_ratio": rs.volume_ratio(df["Volume"], sc.get("volume_avg_days", 50)),
-            "close": float(close.iloc[-1]),
-            "change_pct": float((close.iloc[-1] / close.iloc[-2] - 1) * 100) if len(close) > 1 else 0.0,
-            "split_warn": rs.split_suspect(close, split_cfg.get("threshold_pct", 40),
-                                           split_cfg.get("lookback", 10)),
-        })
-        lines[code] = rs.normalize(line, base_days)
-    log.info("1. RS≥%s: %d 銘柄 → 2. トレンドテンプレート: %d 銘柄 → 3. RSライン52週高値: %d 銘柄",
-             sc.get("rs_rating_min", 70), stage1, stage2, len(rows))
-    # 並び順: RSライン高値更新が何日ぶりか（大きい順）→ RSレーティング
+
+        # 3a. RSラインの52週高値更新
+        if rs.rs_line_new_high(line, sc.get("rs_line_high_days", 252)):
+            since, capped = rs.days_since_prev_high(line, sc.get("rs_line_high_days", 252))
+            rows.append({**base_row(code, rating, df),
+                         "rs_high_days": since, "rs_high_days_capped": capped})
+            lines[code] = rs.normalize(line, base_days)
+
+        # 3b. ボラティリティ収縮（VCP）スコア
+        v = vcp.analyze(df, vcp_cfg)
+        vcp_scores.append(v.score)
+        if v.score >= vcp_min:
+            dates = df.index
+            vcp_rows.append({
+                **base_row(code, rating, df),
+                "vcp_score": v.score,
+                "vcp_status": v.status,
+                "vcp_pivot": v.pivot,
+                "vcp_parts": v.parts,
+                "vcp_contractions": [
+                    {"from": dates[h].strftime("%Y-%m-%d"), "to": dates[l].strftime("%Y-%m-%d"),
+                     "depth": round(d, 1)} for h, l, d in v.contractions],
+                "vcp_swings": [{"t": dates[w.idx].strftime("%Y-%m-%d"), "p": round(w.price, 2),
+                                "k": w.kind} for w in v.swings],
+            })
+            lines[code] = rs.normalize(line, base_days)
+
+    log.info("1. RS≥%s: %d 銘柄 → 2. トレンドテンプレート: %d 銘柄 → 3a. RSライン52週高値: %d 銘柄 / "
+             "3b. VCPスコア≥%.2f: %d 銘柄", sc.get("rs_rating_min", 70), stage1, stage2, len(rows),
+             vcp_min, len(vcp_rows))
+    if vcp_scores:
+        q = pd.Series(vcp_scores).quantile([0.5, 0.9, 1.0]).round(2).tolist()
+        log.info("VCPスコア分布（トレンドテンプレート通過銘柄）: 中央値 %s / 上位10%% %s / 最高 %s", *q)
+
+    # RSライン: 高値更新が何日ぶりか（大きい順）→ RSレーティング
     rows.sort(key=lambda r: (-(r["rs_high_days"] or 0), -r["rs_rating"]))
     rows = rows[: cfg.get("max_results", 200)]
-    for r in rows:
-        f = op_income_yoy(r["code"])
+    # VCP: ブレイク → 上抜け(出来高不足) → ピボット中、同じ状態の中はスコア順
+    order = {"ブレイク": 0, "上抜け(出来高不足)": 1, "ピボット中": 2}
+    vcp_rows.sort(key=lambda r: (order.get(r["vcp_status"], 9), -r["vcp_score"], -r["rs_rating"]))
+    vcp_rows = vcp_rows[: cfg.get("max_results", 200)]
+
+    fin = {}
+    for r in rows + vcp_rows:
+        if r["code"] not in fin:
+            fin[r["code"]] = op_income_yoy(r["code"])
+        f = fin[r["code"]]
         r["op_yoy"], r["op_yoy_label"], r["op_period"] = f["yoy"], f["label"], f["period"]
-    return rows, lines, len(ratings)
+    return rows, vcp_rows, lines, len(ratings)
 
 
 def prune_archives(site: Path, keep: int) -> None:
@@ -142,18 +181,19 @@ def main() -> int:
     if latest != today:
         log.warning("最新データ日 %s が基準日 %s と異なります", latest, today)
     as_of = latest
-    rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
-    log.info("抽出: %d 銘柄", len(rows))
+    rows, vcp_rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
+    log.info("抽出: RSライン %d 銘柄 / VCP %d 銘柄", len(rows), len(vcp_rows))
 
     date_str = as_of.isoformat()
     (SITE / "data").mkdir(parents=True, exist_ok=True)
     (SITE / "data" / f"{date_str}.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps({"rs_line": rows, "vcp": vcp_rows}, ensure_ascii=False, indent=1), encoding="utf-8")
 
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
     ucfg, sc = cfg.get("universe", {}), cfg.get("screening", {})
     tt = sc.get("trend_template") or {}
+    vc = cfg.get("vcp") or {}
     texts = [
         f"ユニバース: {'・'.join(ucfg.get('markets', []))}（内国株式）、"
         f"時価総額 {ucfg.get('min_market_cap', 5e10) / 1e8:,.0f}億円以上（{ucfg.get('market_cap_refresh_days', 7)}日ごとに更新）",
@@ -164,9 +204,15 @@ def main() -> int:
         f"3. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
         f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均（当日除く）",
         "RS高値日ぶり = 前回RSラインが52週高値を更新した日から何営業日ぶりの更新か（「+」はデータ内に前回更新なし＝それ以上）。この値の大きい順に表示",
+        f"【VCP】2.まで同じ。ボラティリティ収縮をZigZag（{vc.get('zigzag_pct', 5)}%反転）で検出し、"
+        "収縮回数・各収縮が前回の0.75倍以下・最初35%/最後10%以内・安値切り上げと高値横ばい・最後の収縮の出来高減少・"
+        "直近の値幅/ATR/BB幅が過去1年の下位20% を0〜1で採点し重み付き合計（前日までの株価で判定）。"
+        f"スコア {vc.get('min_score', 0.8)} 以上を表示",
+        f"【VCP】状態: ピボット（最後の収縮の高値）を当日終値で上抜け＆出来高が50日平均の{vc.get('breakout_volume', 1.5)}倍以上=ブレイク、"
+        "上抜けたが出来高不足=上抜け*、ピボット以下=ピボット中",
         "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
     ]
-    common = dict(date_str=date_str, rows=rows, prices=prices, rs_lines=lines, condition_texts=texts,
+    common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, prices=prices, rs_lines=lines, condition_texts=texts,
                   universe_count=len(universe), fetched_count=rated, cfg=cfg,
                   archive_dates=archive_dates)
     write_site(SITE, date_str,
