@@ -20,7 +20,8 @@ data:
   # RSラインの分母（TOPIX）。Yahoo に TOPIX 指数が無いため TOPIX連動ETF で代用
   benchmark: "1306"
 
-# スクリーニング（1 → 2 の順に適用）
+# スクリーニング
+# 1 → 2 → 3 の順に適用
 screening:
   # 1. RSレーティング
   rs_rating_min: 70
@@ -29,7 +30,13 @@ screening:
     126: 0.2           # 6か月
     189: 0.2           # 9か月
     252: 0.2           # 12か月
-  # 2. RSライン（株価 ÷ TOPIX）が直近 N 営業日の高値を更新
+  # 2. トレンドテンプレート（上昇トレンド）
+  #    終値 > 50日線 > 150日線 > 200日線 は固定
+  trend_template:
+    ma200_up_days: 21          # 200日線が N 営業日前より上（≒1か月以上上向き）
+    above_52w_low_pct: 30      # 52週安値から +N% 以上
+    within_52w_high_pct: 25    # 52週高値から −N% 以内
+  # 3. RSライン（株価 ÷ TOPIX）が直近 N 営業日の高値を更新
   rs_line_high_days: 252
   # 出来高比 = 当日出来高 ÷ 直近 N 日（当日を除く）平均出来高
   volume_avg_days: 50

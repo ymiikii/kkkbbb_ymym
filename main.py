@@ -20,6 +20,7 @@ import pandas as pd
 import yaml
 
 from screener import rs
+from screener.trend import trend_template
 from screener.fundamentals import op_income_yoy
 from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
@@ -58,12 +59,18 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
 
     info = universe.set_index("code")
     rows, lines = [], {}
-    stage1 = 0
+    stage1 = stage2 = 0
     for code, rating in ratings.items():
+        # 1. RSレーティング
         if rating < sc.get("rs_rating_min", 70):
             continue
         stage1 += 1
         df = prices[code]
+        # 2. トレンドテンプレート
+        if not trend_template(df, sc.get("trend_template")):
+            continue
+        stage2 += 1
+        # 3. RSラインの52週高値更新
         line = rs.rs_line(df["Close"], bench)
         if not rs.rs_line_new_high(line, sc.get("rs_line_high_days", 252)):
             continue
@@ -84,8 +91,8 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
                                            split_cfg.get("lookback", 10)),
         })
         lines[code] = rs.normalize(line, base_days)
-    log.info("1. RS≥%s: %d 銘柄 → 2. RSライン52週高値: %d 銘柄",
-             sc.get("rs_rating_min", 70), stage1, len(rows))
+    log.info("1. RS≥%s: %d 銘柄 → 2. トレンドテンプレート: %d 銘柄 → 3. RSライン52週高値: %d 銘柄",
+             sc.get("rs_rating_min", 70), stage1, stage2, len(rows))
     # 並び順: RSライン高値更新が何日ぶりか（大きい順）→ RSレーティング
     rows.sort(key=lambda r: (-(r["rs_high_days"] or 0), -r["rs_rating"]))
     rows = rows[: cfg.get("max_results", 200)]
@@ -146,12 +153,15 @@ def main() -> int:
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
     ucfg, sc = cfg.get("universe", {}), cfg.get("screening", {})
+    tt = sc.get("trend_template") or {}
     texts = [
         f"ユニバース: {'・'.join(ucfg.get('markets', []))}（内国株式）、"
         f"時価総額 {ucfg.get('min_market_cap', 5e10) / 1e8:,.0f}億円以上（{ucfg.get('market_cap_refresh_days', 7)}日ごとに更新）",
         f"1. RSレーティング {sc.get('rs_rating_min', 70)} 以上"
         "（0.4×3か月＋0.2×6か月＋0.2×9か月＋0.2×12か月 騰落率をユニバース内で1〜99に順位付け）",
-        f"2. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
+        f"2. トレンドテンプレート: 終値＞50日線＞150日線＞200日線、200日線が{tt.get('ma200_up_days', 21)}営業日前より上（1か月以上上向き）、"
+        f"52週安値から+{tt.get('above_52w_low_pct', 30)}%以上、52週高値から−{tt.get('within_52w_high_pct', 25)}%以内",
+        f"3. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
         f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均（当日除く）",
         "RS高値日ぶり = 前回RSラインが52週高値を更新した日から何営業日ぶりの更新か（「+」はデータ内に前回更新なし＝それ以上）。この値の大きい順に表示",
         "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
