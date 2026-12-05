@@ -159,7 +159,7 @@ def main() -> int:
         f"時価総額 {ucfg.get('min_market_cap', 5e10) / 1e8:,.0f}億円以上（{ucfg.get('market_cap_refresh_days', 7)}日ごとに更新）",
         f"1. RSレーティング {sc.get('rs_rating_min', 70)} 以上"
         "（0.4×3か月＋0.2×6か月＋0.2×9か月＋0.2×12か月 騰落率をユニバース内で1〜99に順位付け）",
-        f"2. トレンドテンプレート: 終値＞50日線＞150日線＞200日線、200日線が{tt.get('ma200_up_days', 21)}営業日前より上（1か月以上上向き）、"
+        f"2. トレンドテンプレート: 終値＞50日線＞100日線＞200日線、200日線が{tt.get('ma200_up_days', 21)}営業日前より上（1か月以上上向き）、"
         f"52週安値から+{tt.get('above_52w_low_pct', 30)}%以上、52週高値から−{tt.get('within_52w_high_pct', 25)}%以内",
         f"3. RSライン（株価÷TOPIX）が {sc.get('rs_line_high_days', 252)} 営業日高値を更新",
         f"TOPIXは連動ETF（{bench_code}）で代用。出来高比 = 当日出来高 ÷ 直近{sc.get('volume_avg_days', 50)}日平均（当日除く）",
