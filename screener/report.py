@@ -35,7 +35,7 @@ def _chart_payload(df: pd.DataFrame, line: pd.Series | None, days: int, mas: lis
     return out
 
 
-def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], sectors: list[dict],
+def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict],
                  prices: dict[str, pd.DataFrame], rs_lines: dict[str, pd.Series],
                  condition_texts: list[str], universe_count: int, fetched_count: int,
                  cfg: dict, archive_dates: list[str], asset_prefix: str) -> str:
@@ -52,10 +52,7 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], sectors:
             stocks[code] = {"short": r["name"][:nmax],
                             "chart": _chart_payload(prices[code], rs_lines.get(code), days, mas)}
         stocks[code].update(r)
-    for sec in sectors:
-        for t in sec["top"]:
-            t["short"] = t["name"][:nmax]
-    data = {"stocks": stocks, "mas": mas, "sectors": sectors,
+    data = {"stocks": stocks, "mas": mas,
             "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows]}}
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
@@ -67,7 +64,6 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], sectors:
     return TEMPLATE.replace("{{DATE}}", html.escape(date_str)) \
         .replace("{{COUNT}}", str(len(rows))) \
         .replace("{{VCOUNT}}", str(len(vcp_rows))) \
-        .replace("{{SMIN}}", f"{cfg.get('sector', {}).get('min_market_cap', 3e10) / 1e8:,.0f}") \
         .replace("{{VMIN}}", str(cfg.get("vcp", {}).get("min_score", 0.8))) \
         .replace("{{UNIVERSE}}", f"{universe_count:,}") \
         .replace("{{FETCHED}}", f"{fetched_count:,}") \
@@ -116,16 +112,6 @@ td.name{font-weight:600}
 .empty{padding:20px 16px;color:var(--sub);text-align:center;white-space:normal}
 h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);font-weight:400;margin-left:6px}
 .note{font-size:11px;color:var(--sub);padding:6px 10px 28px;margin:0;line-height:1.9}
-table.sec td{font-size:13px}
-table.sec td.secname{font-weight:600;white-space:normal;line-height:1.25}
-.sub{display:block;color:var(--sub);font-size:11px;font-weight:400}
-tr.top>td{background:var(--card);padding:4px 10px 8px;cursor:default}
-.toplist{list-style:none;margin:0;padding:0}
-.toplist li{display:grid;grid-template-columns:44px 1fr 40px 74px;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
-.toplist li:last-child{border-bottom:0}
-.toplist .c{color:var(--sub);font-size:12px}.toplist .m{color:var(--sub);font-size:11px;text-align:right}
-tr.open>td{border-bottom-color:transparent}
-.past{color:var(--sub)}
 .st{display:inline-block;font-size:11px;border-radius:5px;padding:1px 5px;font-weight:600;white-space:nowrap}
 .st-b{background:var(--up);color:#fff}.st-u{background:#f59e0b;color:#fff}.st-p{background:var(--card);color:var(--sub);border:1px solid var(--line)}
 #modal{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10}
@@ -167,13 +153,7 @@ tr.open>td{border-bottom-color:transparent}
   <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">スコア</th><th>状態</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-vcp"></tbody>
 </table>
-<p class="note" style="padding-bottom:6px">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
-<h2>東証33業種RS <small>時価総額{{SMIN}}億円以上・業種内の中央値</small></h2>
-<table class="sec">
-  <thead><tr><th>業種<br><span class="sub">銘柄数</span></th><th class="n">RS</th><th class="n">RSライン<br>現在</th><th class="n">30日<br>前</th><th class="n">60日<br>前</th><th class="n">90日<br>前</th></tr></thead>
-  <tbody id="list-sec"></tbody>
-</table>
-<p class="note">RSライン: 株価÷TOPIX、252営業日前=100（現在値は30日前より上昇なら赤・下落なら緑）。行をタップすると業種内のRSレーティング上位5銘柄を表示します。</p>
+<p class="note">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="mhead">
@@ -212,27 +192,6 @@ const CELLS = {
   rs: s => head(s) + `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>` + yoyCell(s),
   vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
 };
-// 業種RS
-{
-  const tb = document.getElementById("list-sec");
-  const SEC = DATA.sectors || [];
-  if (!SEC.length) tb.innerHTML = `<tr><td colspan="6" class="empty">データがありません。</td></tr>`;
-  const lv = v => v==null?"-":`<span class="past">${fmt(v,1)}</span>`;
-  SEC.forEach(sec=>{
-    const tr = document.createElement("tr");
-    tr.className = "sx";
-    tr.innerHTML = `<td class="secname">${esc(sec.sector)}<span class="sub">${sec.count}銘柄</span></td>
-      <td class="n"><span class="rsb" style="background:${rsColor(sec.rating)}">${sec.rating}</span></td>
-      <td class="n"><b class="${sec.line_30==null?'':sec.line_now>=sec.line_30?'up':'down'}">${fmt(sec.line_now,1)}</b></td>
-      <td class="n">${lv(sec.line_30)}</td><td class="n">${lv(sec.line_60)}</td><td class="n">${lv(sec.line_90)}</td>`;
-    const sub = document.createElement("tr");
-    sub.className = "top"; sub.style.display = "none";
-    sub.innerHTML = `<td colspan="6"><ul class="toplist">${sec.top.map(t=>
-      `<li><span class="c">${esc(t.code)}</span><span>${esc(t.short)}</span><span class="rsb" style="background:${rsColor(t.rating)}">${t.rating}</span><span class="m">${t.market_cap?fmt(t.market_cap/1e8)+"億円":""}</span></li>`).join("")}</ul></td>`;
-    tr.onclick = ()=>{ const open = sub.style.display==="none"; sub.style.display = open?"":"none"; tr.className = open?"open":"sx"; };
-    tb.appendChild(tr); tb.appendChild(sub);
-  });
-}
 for (const name of ["rs","vcp"]) {
   const tb = document.getElementById("list-"+name);
   const codes = LISTS[name];
