@@ -75,7 +75,8 @@ def load_market_caps(cache: Path, min_cap: float, refresh_days: int) -> pd.DataF
     if cache.exists():
         age = (dt.datetime.now() - dt.datetime.fromtimestamp(cache.stat().st_mtime)).days
         cached = pd.read_csv(cache, dtype={"code": str})
-        meta_ok = "min_cap" in cached.columns and float(cached["min_cap"].iloc[0]) == float(min_cap)
+        # キャッシュがより低い閾値で取得済みならそのまま使える
+        meta_ok = "min_cap" in cached.columns and float(cached["min_cap"].iloc[0]) <= float(min_cap)
         if age < refresh_days and meta_ok:
             log.info("時価総額リスト: キャッシュ使用（%d日前）", age)
             return cached
@@ -94,7 +95,8 @@ def load_market_caps(cache: Path, min_cap: float, refresh_days: int) -> pd.DataF
     return df
 
 
-def select_universe(cfg: dict, cache: Path) -> pd.DataFrame:
+def select_universe(cfg: dict, cache: Path, min_cap: float | None = None) -> pd.DataFrame:
+    """市場区分・時価総額で銘柄を選ぶ。min_cap 省略時は cfg["min_market_cap"]。"""
     df = load_jpx_list()
     markets = cfg.get("markets") or ["プライム"]
     mask = df["market"].apply(lambda m: any(k in m for k in markets))
@@ -104,7 +106,7 @@ def select_universe(cfg: dict, cache: Path) -> pd.DataFrame:
     if codes:
         out = df[df["code"].isin(codes)].assign(market_cap=float("nan"))
     else:
-        min_cap = float(cfg.get("min_market_cap", 5e10))
+        min_cap = float(min_cap if min_cap is not None else cfg.get("min_market_cap", 5e10))
         caps = load_market_caps(cache, min_cap, int(cfg.get("market_cap_refresh_days", 7)))
         out = df.merge(caps[["code", "market_cap"]], on="code", how="inner")
         out = out[out["market_cap"] >= min_cap]

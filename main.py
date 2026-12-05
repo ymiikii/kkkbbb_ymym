@@ -25,6 +25,7 @@ from screener.fundamentals import op_income_yoy
 from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
 from screener.report import build_report, write_site
+from screener.sector import sector_rs
 from screener.universe import select_universe
 
 ROOT = Path(__file__).resolve().parent
@@ -166,10 +167,20 @@ def main() -> int:
         log.info("%s は休場日のためスキップします", today)
         return 0
 
-    universe = select_universe(cfg.get("universe", {}), SITE / "cache" / "market_cap.csv")
+    ucfg, scfg = cfg.get("universe", {}), cfg.get("sector", {})
+    main_min = float(ucfg.get("min_market_cap", 5e10))
+    sector_min = float(scfg.get("min_market_cap", 3e10))
+    # 業種RS（300億円以上）と個別スクリーニング（500億円以上）の広い方で株価を取得
+    universe_all = select_universe(ucfg, SITE / "cache" / "market_cap.csv", min(main_min, sector_min))
+    if ucfg.get("codes"):
+        universe = universe_all
+    else:
+        universe = universe_all[universe_all["market_cap"] >= main_min].reset_index(drop=True)
+    log.info("個別スクリーニング対象: %d 件 / 業種RS対象: %d 件", len(universe),
+             int((universe_all["market_cap"] >= sector_min).sum()) if not ucfg.get("codes") else len(universe_all))
     data_cfg = cfg.get("data", {})
     bench_code = str(data_cfg.get("benchmark", "1306"))
-    prices = fetch_prices(universe["code"].tolist() + [bench_code], data_cfg.get("period", "2y"),
+    prices = fetch_prices(universe_all["code"].tolist() + [bench_code], data_cfg.get("period", "2y"),
                           data_cfg.get("batch_size", 200))
     bench_df = prices.pop(bench_code, None)
     if bench_df is None or not prices:
@@ -184,14 +195,26 @@ def main() -> int:
     rows, vcp_rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
     log.info("抽出: RSライン %d 銘柄 / VCP %d 銘柄", len(rows), len(vcp_rows))
 
+    # 東証33業種RS: 時価総額 sector_min 以上で、銘柄のRSレーティングもこの母集団で順位付け
+    members = universe_all if ucfg.get("codes") else universe_all[universe_all["market_cap"] >= sector_min]
+    weights = {int(k): float(v) for k, v in (cfg.get("screening", {}).get("rs_weights") or
+               {63: 0.4, 126: 0.2, 189: 0.2, 252: 0.2}).items()}
+    sec_scores = {c: rs.rs_score(prices[c]["Close"], weights) for c in members["code"]
+                  if c in prices and prices[c].index[-1].date() == as_of}
+    sec_ratings = rs.rs_ratings(pd.Series(sec_scores, dtype=float))
+    sectors = sector_rs(members, prices, bench_df["Close"], sec_scores, sec_ratings, as_of,
+                        base_days=cfg.get("report", {}).get("rs_base_days", 252),
+                        lags=tuple(scfg.get("lags", [30, 60, 90])), top_n=int(scfg.get("top_n", 5)))
+    log.info("業種RS: %d 業種（%d 銘柄）", len(sectors), sum(o["count"] for o in sectors))
+
     date_str = as_of.isoformat()
     (SITE / "data").mkdir(parents=True, exist_ok=True)
     (SITE / "data" / f"{date_str}.json").write_text(
-        json.dumps({"rs_line": rows, "vcp": vcp_rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps({"rs_line": rows, "vcp": vcp_rows, "sectors": sectors}, ensure_ascii=False, indent=1), encoding="utf-8")
 
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
-    ucfg, sc = cfg.get("universe", {}), cfg.get("screening", {})
+    sc = cfg.get("screening", {})
     tt = sc.get("trend_template") or {}
     vc = cfg.get("vcp") or {}
     texts = [
@@ -210,9 +233,11 @@ def main() -> int:
         f"スコア {vc.get('min_score', 0.8)} 以上を表示",
         f"【VCP】状態: ピボット（最後の収縮の高値）を当日終値で上抜け＆出来高が50日平均の{vc.get('breakout_volume', 1.5)}倍以上=ブレイク、"
         "上抜けたが出来高不足=上抜け*、ピボット以下=ピボット中",
+        f"【業種RS】時価総額{sector_min / 1e8:,.0f}億円以上の銘柄を東証33業種に分け、RSライン（252営業日前=100）は構成銘柄の日々の中央値、"
+        "RSレーティングは構成銘柄のRSスコアの中央値を33業種内で1〜99に順位付け。30/60/90日前は暦日。上位5銘柄のRSは同じ母集団での順位",
         "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
     ]
-    common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, prices=prices, rs_lines=lines, condition_texts=texts,
+    common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, sectors=sectors, prices=prices, rs_lines=lines, condition_texts=texts,
                   universe_count=len(universe), fetched_count=rated, cfg=cfg,
                   archive_dates=archive_dates)
     write_site(SITE, date_str,
