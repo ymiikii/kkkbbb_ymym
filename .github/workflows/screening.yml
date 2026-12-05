@@ -12,10 +12,9 @@ on:
         type: boolean
         default: false
 
+# 公開: Settings → Pages → Source「Deploy from a branch」→ gh-pages / (root)
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: screening
@@ -25,9 +24,6 @@ jobs:
   screen:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,15 +63,3 @@ jobs:
           git commit -q -m "reports $(TZ=Asia/Tokyo date +%F)"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
           rm -rf .git
-
-      - if: steps.run.outputs.built == 'true'
-        uses: actions/configure-pages@v5
-
-      - if: steps.run.outputs.built == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: public
-
-      - if: steps.run.outputs.built == 'true'
-        id: deployment
-        uses: actions/deploy-pages@v4

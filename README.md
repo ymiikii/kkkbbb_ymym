@@ -11,13 +11,13 @@
 | 対象銘柄 | JPX 上場銘柄一覧（`config.yaml` の `universe`） |
 | 株価 | yfinance（`auto_adjust=False` → **株式分割のみ調整**、配当調整なし） |
 | 実行 | `.github/workflows/screening.yml`（平日 08:00 UTC、祝日・年末年始はスキップ） |
-| 出力 | `public/` → `gh-pages` ブランチ（最新1コミットのみ保持）→ GitHub Pages |
+| 出力 | `public/` → `gh-pages` ブランチ（最新1コミットのみ保持）を GitHub Pages で公開 |
 | 過去分 | 直近60営業日分を `archive/YYYY-MM-DD.html` に保持 |
 
 ## 初回セットアップ（GitHub 上で1回だけ）
 
-1. **Settings → Pages → Build and deployment → Source** を **GitHub Actions** にする
-2. **Actions** タブ → `daily-screening` → **Run workflow**（`force` にチェックすると休場日でも実行）
+1. **Actions** タブ → `daily-screening` → **Run workflow**（`force` にチェックすると休場日でも実行）
+2. **Settings → Pages → Build and deployment** で Source を **Deploy from a branch**、Branch を **gh-pages** / **(root)** にして Save
 3. 完了後、`https://<ユーザー名>.github.io/<リポジトリ名>/` で結果を確認
 
 ## 条件の変更
