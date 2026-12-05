@@ -4,3 +4,4 @@ PyYAML>=6.0
 jpholiday>=0.1.10
 xlrd>=2.0
 requests>=2.31
+openpyxl>=3.1
