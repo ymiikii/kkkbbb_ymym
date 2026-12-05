@@ -1,0 +1,6 @@
+yfinance>=0.2.50
+pandas>=2.0
+PyYAML>=6.0
+jpholiday>=0.1.10
+xlrd>=2.0
+requests>=2.31

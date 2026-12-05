@@ -1,1 +1,41 @@
-# kkkbbb_ymym
+# 日本株スクリーニング（平日自動実行）
+
+平日の大引け後（17:00 JST）に GitHub Actions で東証銘柄をスクリーニングし、
+結果を GitHub Pages に HTML で公開します。一覧の銘柄をタップすると、
+ページ内でローソク足チャート（移動平均線・出来高付き）が開きます。
+
+## 仕組み
+
+| 項目 | 内容 |
+|---|---|
+| 対象銘柄 | JPX 上場銘柄一覧（`config.yaml` の `universe`） |
+| 株価 | yfinance（`auto_adjust=False` → **株式分割のみ調整**、配当調整なし） |
+| 実行 | `.github/workflows/screening.yml`（平日 08:00 UTC、祝日・年末年始はスキップ） |
+| 出力 | `public/` → `gh-pages` ブランチ（最新1コミットのみ保持）→ GitHub Pages |
+| 過去分 | 直近60営業日分を `archive/YYYY-MM-DD.html` に保持 |
+
+## 初回セットアップ（GitHub 上で1回だけ）
+
+1. **Settings → Pages → Build and deployment → Source** を **GitHub Actions** にする
+2. **Actions** タブ → `daily-screening` → **Run workflow**（`force` にチェックすると休場日でも実行）
+3. 完了後、`https://<ユーザー名>.github.io/<リポジトリ名>/` で結果を確認
+
+## 条件の変更
+
+`config.yaml` の `conditions` を編集して push するだけです。使える条件は同ファイル内のコメントを参照。
+
+## ローカル実行
+
+```bash
+pip install -r requirements.txt
+python main.py --force                 # 全対象で実行
+python main.py --force --codes 7203 6758   # 銘柄を絞って試す
+# 結果: public/index.html
+```
+
+## 注意
+
+- yfinance は Yahoo Finance の非公式 API です。仕様変更で取得できなくなる可能性があります。
+- 分割直後は Yahoo 側に分割が反映されるまで数日かかることがあり、その銘柄には「分割?」マークを表示します。
+- リポジトリと結果ページは公開されます。
+- チャート描画: [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts)（Apache-2.0、`web/assets/`）
