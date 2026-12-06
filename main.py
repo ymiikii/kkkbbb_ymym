@@ -26,7 +26,7 @@ from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
 from screener.report import build_report, write_site
 from screener.surge import turnover_surge
-from screener.universe import select_listed, select_universe
+from screener.universe import load_market_caps, select_listed, select_universe
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "public"          # 公開用の出力先（gh-pagesブランチの中身）
@@ -197,6 +197,15 @@ def main() -> int:
         if r["code"] not in lines:
             lines[r["code"]] = rs.normalize(rs.rs_line(prices[r["code"]]["Close"], bench_df["Close"]),
                                             cfg.get("report", {}).get("rs_base_days", 252))
+    # 時価総額（全銘柄分。おおよそで良いので universe と同じ間隔で更新）
+    try:
+        caps_all = load_market_caps(SITE / "cache" / "market_cap_all.csv", 0,
+                                    int(cfg.get("universe", {}).get("market_cap_refresh_days", 7)))
+        cap_map = caps_all.set_index("code")["market_cap"].to_dict()
+        for r in surge_rows:
+            r["market_cap"] = cap_map.get(r["code"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("全銘柄の時価総額を取得できませんでした: %s", e)
     log.info("出来高急増: %d 銘柄", len(surge_rows))
 
     date_str = as_of.isoformat()

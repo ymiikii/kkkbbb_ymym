@@ -116,6 +116,9 @@ td.name{font-weight:600}
 .empty{padding:20px 16px;color:var(--sub);text-align:center;white-space:normal}
 h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);font-weight:400;margin-left:6px}
 .note{font-size:11px;color:var(--sub);padding:6px 10px 28px;margin:0;line-height:1.9}
+.copyrow{display:flex;align-items:center;gap:10px;padding:4px 10px 8px}
+.copybtn{font-size:13px;padding:7px 12px;white-space:nowrap;flex:none}
+.copymsg{font-size:12px;color:var(--sub)}
 .st{display:inline-block;font-size:11px;border-radius:5px;padding:1px 5px;font-weight:600;white-space:nowrap}
 .st-b{background:var(--up);color:#fff}.st-u{background:#f59e0b;color:#fff}.st-p{background:var(--card);color:var(--sub);border:1px solid var(--line)}
 #modal{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10}
@@ -159,8 +162,9 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
 </table>
 <p class="note">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
 <h2>出来高急増 <small>{{SURGE_DESC}}</small></h2>
+<div class="copyrow"><button class="btn copybtn" id="copy-surge" type="button">📋 理由を聞く文をコピー</button><span id="copy-msg" class="copymsg"></span></div>
 <table>
-  <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th></tr></thead>
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th><th class="n">時価<br>総額</th></tr></thead>
   <tbody id="list-surge"></tbody>
 </table>
 <p class="note">売買代金倍率 = 当日の売買代金 ÷ 過去100営業日の平均（当日除く）。東証3市場の全銘柄が対象（時価総額の制約なし）。</p>
@@ -203,8 +207,43 @@ const CELLS = {
   vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
   surge: s => `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
     <td class="n"><b>${fmt(s.turnover_ratio,1)}倍</b></td>
-    <td class="n ${s.change_pct>0?'up':s.change_pct<0?'down':''}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</td>`,
+    <td class="n ${s.change_pct>0?'up':s.change_pct<0?'down':''}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</td>
+    <td class="n">${capText(s.market_cap)}</td>`,
 };
+function capText(v){
+  if (v==null) return "-";
+  const oku = v/1e8;
+  return oku>=10000 ? fmt(oku/10000,1)+"兆" : fmt(oku)+"億";
+}
+
+// 出来高急増: Claude に理由を聞く文章をコピー
+const DATE_JP = "{{DATE}}".replace(/-0?/g,"/");   // 2026-12-04 → 2026/12/4
+function surgePrompt(){
+  const items = (LISTS.surge||[]).map(code=>{
+    const s=S[code];
+    const chg=(s.change_pct>0?"+":"")+fmt(s.change_pct,1)+"%";
+    return `${s.code} ${s.name}（${fmt(s.turnover_ratio,1)}倍、${chg}）`;
+  });
+  return `${DATE_JP}に以下の銘柄の売買代金が急増しました（カッコ内は過去100日平均比と当日騰落率）。それぞれについて、考えられる理由を推察してください。\n`+items.join("、");
+}
+async function copyText(t){
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch(e){
+    const ta=document.createElement("textarea"); ta.value=t; ta.setAttribute("readonly","");
+    ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select();
+    let ok=false; try{ ok=document.execCommand("copy"); }catch(_){}
+    document.body.removeChild(ta); return ok;
+  }
+}
+{
+  const btn=document.getElementById("copy-surge"), msg=document.getElementById("copy-msg");
+  if (!(LISTS.surge||[]).length) btn.disabled=true;
+  btn.onclick = async ()=>{
+    const ok = await copyText(surgePrompt());
+    msg.textContent = ok ? "コピーしました。Claudeアプリに貼り付けて送信してください" : "コピーできませんでした";
+    setTimeout(()=>{ msg.textContent=""; }, 6000);
+  };
+}
 for (const name of ["rs","vcp","surge"]) {
   const tb = document.getElementById("list-"+name);
   const codes = LISTS[name];
