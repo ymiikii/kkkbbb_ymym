@@ -25,7 +25,8 @@ from screener.fundamentals import op_income_yoy
 from screener.fetch import fetch_prices
 from screener.market_calendar import is_trading_day
 from screener.report import build_report, write_site
-from screener.universe import select_universe
+from screener.surge import turnover_surge
+from screener.universe import select_listed, select_universe
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "public"          # 公開用の出力先（gh-pagesブランチの中身）
@@ -172,6 +173,12 @@ def main() -> int:
     prices = fetch_prices(universe["code"].tolist() + [bench_code], data_cfg.get("period", "2y"),
                           data_cfg.get("batch_size", 200))
     bench_df = prices.pop(bench_code, None)
+    # 出来高急増ランキング用: 時価総額の制約なしの全銘柄（追加分はチャート用の1年分だけ取得）
+    scfg = cfg.get("surge", {})
+    listed = select_listed(cfg.get("universe", {}))
+    extra = [c for c in listed["code"] if c not in prices]
+    log.info("出来高急増の対象: %d 銘柄（追加取得 %d）", len(listed), len(extra))
+    prices.update(fetch_prices(extra, scfg.get("period", "1y"), data_cfg.get("batch_size", 200)))
     if bench_df is None or not prices:
         log.error("株価（またはベンチマーク %s）を取得できませんでした", bench_code)
         return 1
@@ -183,11 +190,19 @@ def main() -> int:
     as_of = latest
     rows, vcp_rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
     log.info("抽出: RSライン %d 銘柄 / VCP %d 銘柄", len(rows), len(vcp_rows))
+    surge_rows = turnover_surge(listed, prices, as_of,
+                                min_turnover=float(scfg.get("min_turnover", 5e8)),
+                                avg_days=int(scfg.get("avg_days", 100)), top_n=int(scfg.get("top_n", 20)))
+    for r in surge_rows:
+        if r["code"] not in lines:
+            lines[r["code"]] = rs.normalize(rs.rs_line(prices[r["code"]]["Close"], bench_df["Close"]),
+                                            cfg.get("report", {}).get("rs_base_days", 252))
+    log.info("出来高急増: %d 銘柄", len(surge_rows))
 
     date_str = as_of.isoformat()
     (SITE / "data").mkdir(parents=True, exist_ok=True)
     (SITE / "data" / f"{date_str}.json").write_text(
-        json.dumps({"rs_line": rows, "vcp": vcp_rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps({"rs_line": rows, "vcp": vcp_rows, "surge": surge_rows}, ensure_ascii=False, indent=1), encoding="utf-8")
 
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
@@ -210,9 +225,12 @@ def main() -> int:
         f"スコア {vc.get('min_score', 0.8)} 以上を表示",
         f"【VCP】状態: ピボット（最後の収縮の高値）を当日終値で上抜け＆出来高が50日平均の{vc.get('breakout_volume', 1.5)}倍以上=ブレイク、"
         "上抜けたが出来高不足=上抜け*、ピボット以下=ピボット中",
+        f"【出来高急増】東証{'・'.join(cfg.get('universe', {}).get('markets', []))}の全銘柄（時価総額の制約なし）で、"
+        f"当日の売買代金{scfg.get('min_turnover', 5e8) / 1e8:g}億円以上。当日の売買代金 ÷ 過去{scfg.get('avg_days', 100)}営業日（当日除く）の平均売買代金 の大きい順に"
+        f"{scfg.get('top_n', 20)}銘柄。売買代金は終値×出来高で近似",
         "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
     ]
-    common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, prices=prices, rs_lines=lines, condition_texts=texts,
+    common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, surge_rows=surge_rows, prices=prices, rs_lines=lines, condition_texts=texts,
                   universe_count=len(universe), fetched_count=rated, cfg=cfg,
                   archive_dates=archive_dates)
     write_site(SITE, date_str,

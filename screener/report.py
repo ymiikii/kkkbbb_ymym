@@ -35,7 +35,7 @@ def _chart_payload(df: pd.DataFrame, line: pd.Series | None, days: int, mas: lis
     return out
 
 
-def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict],
+def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], surge_rows: list[dict],
                  prices: dict[str, pd.DataFrame], rs_lines: dict[str, pd.Series],
                  condition_texts: list[str], universe_count: int, fetched_count: int,
                  cfg: dict, archive_dates: list[str], asset_prefix: str) -> str:
@@ -46,14 +46,15 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict],
 
     # 2つのリストで同じ銘柄が出てもチャートデータは1つにまとめる
     stocks: dict[str, dict] = {}
-    for r in rows + vcp_rows:
+    for r in rows + vcp_rows + surge_rows:
         code = r["code"]
         if code not in stocks:
             stocks[code] = {"short": r["name"][:nmax],
                             "chart": _chart_payload(prices[code], rs_lines.get(code), days, mas)}
         stocks[code].update(r)
     data = {"stocks": stocks, "mas": mas,
-            "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows]}}
+            "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows],
+                      "surge": [r["code"] for r in surge_rows]}}
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     cond_html = "".join(f"<li>{html.escape(t)}</li>" for t in condition_texts)
@@ -64,6 +65,9 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict],
     return TEMPLATE.replace("{{DATE}}", html.escape(date_str)) \
         .replace("{{COUNT}}", str(len(rows))) \
         .replace("{{VCOUNT}}", str(len(vcp_rows))) \
+        .replace("{{SURGE_DESC}}", "売買代金{:g}億円以上・過去{}日平均比 上位{}".format(
+            cfg.get("surge", {}).get("min_turnover", 5e8) / 1e8, cfg.get("surge", {}).get("avg_days", 100),
+            cfg.get("surge", {}).get("top_n", 20))) \
         .replace("{{VMIN}}", str(cfg.get("vcp", {}).get("min_score", 0.8))) \
         .replace("{{UNIVERSE}}", f"{universe_count:,}") \
         .replace("{{FETCHED}}", f"{fetched_count:,}") \
@@ -154,6 +158,12 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
   <tbody id="list-vcp"></tbody>
 </table>
 <p class="note">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
+<h2>出来高急増 <small>{{SURGE_DESC}}</small></h2>
+<table>
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th></tr></thead>
+  <tbody id="list-surge"></tbody>
+</table>
+<p class="note">売買代金倍率 = 当日の売買代金 ÷ 過去100営業日の平均（当日除く）。東証3市場の全銘柄が対象（時価総額の制約なし）。</p>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="mhead">
@@ -191,8 +201,11 @@ function head(s){
 const CELLS = {
   rs: s => head(s) + `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>` + yoyCell(s),
   vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
+  surge: s => `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
+    <td class="n"><b>${fmt(s.turnover_ratio,1)}倍</b></td>
+    <td class="n ${s.change_pct>0?'up':s.change_pct<0?'down':''}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</td>`,
 };
-for (const name of ["rs","vcp"]) {
+for (const name of ["rs","vcp","surge"]) {
   const tb = document.getElementById("list-"+name);
   const codes = LISTS[name];
   if (!codes.length) tb.innerHTML = `<tr><td colspan="6" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>`;
@@ -221,13 +234,14 @@ function openChart(name,i){
   document.getElementById("next").disabled = i===LISTS[name].length-1;
   document.getElementById("stats").innerHTML =
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
-    `<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`+
+    (s.rs_rating!=null?`<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`:"")+
+    (s.turnover_ratio!=null?`<div>売買代金倍率<b>${fmt(s.turnover_ratio,1)}倍</b></div><div>売買代金<b>${fmt(s.turnover/1e8,1)}億円</b></div>`:"")+
     (s.rs_high_days!=null?`<div>RS高値更新<b>${s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`:"")+
     (s.vcp_score!=null?`<div>VCPスコア<b>${fmt(s.vcp_score,2)}</b></div><div>状態<b>${esc(s.vcp_status)}</b></div><div>ピボット<b>${fmt(s.vcp_pivot,1)}</b></div>`+
       `<div style="grid-column:span 2">収縮<b>${(s.vcp_contractions||[]).map(c=>c.depth.toFixed(1)+"%").join(" → ")}</b></div>`+
       `<div style="grid-column:span 4;font-size:10px">内訳 最後${fmt(s.vcp_parts.last_depth,2)} 値動き${fmt(s.vcp_parts.volatility,2)} 出来高${fmt(s.vcp_parts.volume_dryup,2)} 漸減${fmt(s.vcp_parts.shrinking,2)} 高値横ばい${fmt(s.vcp_parts.highs_flat,2)} 回数${fmt(s.vcp_parts.count,2)} 最初${fmt(s.vcp_parts.first_depth,2)} 安値切上${fmt(s.vcp_parts.lows_rising,2)}</div>`:"")+
-    `<div>営業益YoY<b class="${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</b></div>`+
-    `<div style="grid-column:span 2">決算期<b>${s.op_period?esc(s.op_period.replace("-","/"))+"期（四半期）":"-"}</b></div>`;
+    (s.op_yoy_label!=null?`<div>営業益YoY<b class="${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</b></div>`+
+    `<div style="grid-column:span 2">決算期<b>${s.op_period?esc(s.op_period.replace("-","/"))+"期（四半期）":"-"}</b></div>`:"");
   document.getElementById("links").innerHTML =
     `<a href="https://finance.yahoo.co.jp/quote/${esc(s.code)}.T" target="_blank" rel="noopener">Yahoo!ファイナンス</a>`+
     `<a href="https://kabutan.jp/stock/?code=${esc(s.code)}" target="_blank" rel="noopener">株探</a>`+
@@ -327,7 +341,7 @@ function closeChart(fromPop){
 }
 function move(d){ const j=cur+d, L=LISTS[curList]; if(j>=0&&j<L.length){ history.replaceState({name:curList,i:j},"","#"+curList+"-"+L[j]); openChart(curList,j);} }
 function fromHash(){
-  const m=location.hash.match(/^#(rs|vcp)-(.+)$/); if(!m) return null;
+  const m=location.hash.match(/^#(rs|vcp|surge)-(.+)$/); if(!m) return null;
   const i=LISTS[m[1]].indexOf(decodeURIComponent(m[2])); return i>=0?[m[1],i]:null;
 }
 document.getElementById("close").onclick=()=>closeChart(false);

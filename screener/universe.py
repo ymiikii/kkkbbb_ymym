@@ -6,6 +6,7 @@ import io
 import logging
 import re
 import unicodedata
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -29,6 +30,7 @@ def _find_list_url() -> str:
     return href if href.startswith("http") else JPX_BASE + href
 
 
+@lru_cache(maxsize=1)
 def load_jpx_list() -> pd.DataFrame:
     """JPXの上場銘柄一覧を取得し、code / name / market / sector の列で返す。"""
     url = _find_list_url()
@@ -109,4 +111,17 @@ def select_universe(cfg: dict, cache: Path) -> pd.DataFrame:
         out = df.merge(caps[["code", "market_cap"]], on="code", how="inner")
         out = out[out["market_cap"] >= min_cap]
     log.info("対象銘柄: %d 件", len(out))
+    return out.reset_index(drop=True)
+
+
+def select_listed(cfg: dict) -> pd.DataFrame:
+    """市場区分だけで選ぶ（時価総額の制約なし）。"""
+    df = load_jpx_list()
+    markets = cfg.get("markets") or ["プライム"]
+    mask = df["market"].apply(lambda m: any(k in m for k in markets))
+    mask &= df["market"].str.contains("内国株式")
+    out = df[mask]
+    codes = [str(c) for c in (cfg.get("codes") or [])]
+    if codes:
+        out = out[out["code"].isin(codes)]
     return out.reset_index(drop=True)
