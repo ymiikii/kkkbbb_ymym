@@ -144,9 +144,7 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
   <h1>日本株スクリーニング</h1>
   <div class="meta">{{DATE}} 終値時点 ・ ユニバース {{UNIVERSE}}（RS算出 {{FETCHED}}）</div>
 </header>
-<details><summary>スクリーニング条件・過去のレポート</summary>
-  <ul>{{CONDITIONS}}</ul>
-  <div>株価は分割調整済み（配当調整なし）。<span class="warn">分割?</span> は直近に急変動があり分割未反映の可能性がある銘柄。</div>
+<details><summary>過去のレポート</summary>
   <div class="archive">{{ARCHIVE}}</div>
   <div style="margin-top:6px">チャート: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:var(--accent)">TradingView Lightweight Charts</a></div>
 </details>
@@ -155,19 +153,17 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
   <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">RS高値<br>日ぶり</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-rs"></tbody>
 </table>
-<h2>ボラティリティ収縮（VCP） <small>スコア{{VMIN}}以上 {{VCOUNT}} 銘柄</small></h2>
+<h2>ボラティリティ収縮（VCP） <small>{{VCOUNT}} 銘柄</small></h2>
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">スコア</th><th>状態</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-vcp"></tbody>
 </table>
-<p class="note">状態: <span class="st st-b">ブレイク</span> ピボット上抜け＋出来高1.5倍以上 ／ <span class="st st-u">上抜け*</span> 上抜けたが出来高不足 ／ <span class="st st-p">ピボット中</span> ピボット以下</p>
-<h2>出来高急増 <small>{{SURGE_DESC}}</small></h2>
-<div class="copyrow"><button class="btn copybtn" id="copy-surge" type="button">📋 理由を聞く文をコピー</button><span id="copy-msg" class="copymsg"></span></div>
+<h2>出来高急増</h2>
+<div class="copyrow"><button class="btn copybtn" id="copy-surge" type="button">コピー</button><span id="copy-msg" class="copymsg"></span></div>
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th><th class="n">時価<br>総額</th></tr></thead>
   <tbody id="list-surge"></tbody>
 </table>
-<p class="note">売買代金倍率 = 当日の売買代金 ÷ 過去100営業日の平均（当日除く）。東証3市場の全銘柄が対象（時価総額の制約なし）。</p>
 
 <div id="modal" role="dialog" aria-modal="true">
   <div class="mhead">
