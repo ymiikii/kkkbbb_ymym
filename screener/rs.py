@@ -45,6 +45,15 @@ def rs_line_new_high(line: pd.Series, days: int = 252) -> bool:
     return bool(s.iloc[-1] >= s.tail(days).max())
 
 
+def gap_to_high(line: pd.Series, days: int = 252) -> float | None:
+    """当日のRSラインが直近 days 営業日の最高値から何%下にあるか（高値更新なら0）。"""
+    s = line.dropna()
+    if len(s) < days or pd.isna(line.iloc[-1]):
+        return None
+    hi = float(s.tail(days).max())
+    return max(0.0, (1 - float(s.iloc[-1]) / hi) * 100) if hi > 0 else None
+
+
 def normalize(line: pd.Series, base_days: int = 252) -> pd.Series:
     """base_days 営業日前の値を 100 とする。"""
     if len(line) <= base_days:

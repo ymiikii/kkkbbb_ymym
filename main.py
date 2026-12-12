@@ -98,6 +98,13 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
             rows.append({**base_row(code, rating, df),
                          "rs_high_days": since, "rs_high_days_capped": capped})
             lines[code] = rs.normalize(line, base_days)
+        else:
+            # 3a'. ブレイク直前: RSラインが52週高値の N% 以内
+            gap = rs.gap_to_high(line, sc.get("rs_line_high_days", 252))
+            if gap is not None and gap <= float(sc.get("rs_line_near_pct", 1.0)):
+                rows.append({**base_row(code, rating, df), "rs_near": True,
+                             "rs_gap_pct": round(-gap, 2), "rs_high_days": None})
+                lines[code] = rs.normalize(line, base_days)
 
         # 3b. ボラティリティ収縮（VCP）スコア
         v = vcp.analyze(df, vcp_cfg)
@@ -126,7 +133,9 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
         log.info("VCPスコア分布（トレンドテンプレート通過銘柄）: 中央値 %s / 上位10%% %s / 最高 %s", *q)
 
     # RSライン: 高値更新が何日ぶりか（大きい順）→ RSレーティング
-    rows.sort(key=lambda r: (-(r["rs_high_days"] or 0), -r["rs_rating"]))
+    # その後ろにブレイク直前（高値に近い順）
+    rows.sort(key=lambda r: (1, -r["rs_gap_pct"], -r["rs_rating"]) if r.get("rs_near")
+              else (0, -(r["rs_high_days"] or 0), -r["rs_rating"]))
     rows = rows[: cfg.get("max_results", 200)]
     # VCP: ブレイク → 上抜け(出来高不足) → ピボット中、同じ状態の中はスコア順
     order = {"ブレイク": 0, "上抜け(出来高不足)": 1, "ピボット中": 2}

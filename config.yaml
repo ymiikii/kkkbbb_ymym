@@ -38,6 +38,8 @@ screening:
     within_52w_high_pct: 25    # 52週高値から −N% 以内
   # 3. RSライン（株価 ÷ TOPIX）が直近 N 営業日の高値を更新
   rs_line_high_days: 252
+  #    ブレイク直前: RSラインが高値の N% 以内の銘柄も一覧の後ろに表示
+  rs_line_near_pct: 1.0
   # 出来高比 = 当日出来高 ÷ 直近 N 日（当日を除く）平均出来高
   volume_avg_days: 50
 

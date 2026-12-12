@@ -64,7 +64,9 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], surge_ro
     )
 
     return TEMPLATE.replace("{{DATE}}", html.escape(date_str)) \
-        .replace("{{COUNT}}", str(len(rows))) \
+        .replace("{{COUNT}}", str(len(rows)) + (
+            "（うち直前 {}）".format(sum(1 for r in rows if r.get("rs_near")))
+            if any(r.get("rs_near") for r in rows) else "")) \
         .replace("{{VCOUNT}}", str(len(vcp_rows))) \
         .replace("{{SURGE_DESC}}", "売買代金{:g}億円以上・過去{}日平均比 上位{}".format(
             cfg.get("surge", {}).get("min_turnover", 5e8) / 1e8, cfg.get("surge", {}).get("avg_days", 100),
@@ -111,6 +113,7 @@ tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
 tbody tr:active{background:var(--card)}
 td.name .code{display:block;color:var(--sub);font-size:11px;font-weight:400;line-height:1.2}
 td.name{font-weight:600}
+td.near{color:var(--sub)}
 td.name.both,td.name.both .code{color:#dc2626}
 .rsb{display:inline-block;min-width:30px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
 .hot{color:var(--up);font-weight:700}
@@ -203,7 +206,8 @@ function head(s){
     <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
 }
 const CELLS = {
-  rs: s => head(s) + `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>` + yoyCell(s),
+  rs: s => head(s) + (s.rs_near ? `<td class="n near">${fmt(s.rs_gap_pct,2)}%</td>`
+    : `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>`) + yoyCell(s),
   vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
   surge: s => `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
     <td class="n"><b>${fmt(s.turnover_ratio,1)}倍</b></td>
@@ -238,7 +242,7 @@ async function copyText(t){
 // RSライン・VCP: 買われている理由を Claude に推測させる文章
 const REASON_N = (DATA.reason||{}).top_n || 20;
 const REASON_HEAD = {
-  rs: ["RSライン52週高値更新", "いずれもTOPIXに対して強い値動きが続いています。"],
+  rs: ["RSライン52週高値更新", "いずれもTOPIXに対して強い値動きが続いています（「RSライン高値まで」とある銘柄は高値更新の直前）。"],
   vcp: ["ボラティリティ収縮（VCP）", "上昇トレンドの中で値幅を縮めながら高値圏で推移しています。"],
 };
 function reasonPrompt(name){
@@ -246,6 +250,7 @@ function reasonPrompt(name){
   const items = codes.map(code=>{
     const s=S[code], f=[`RS ${s.rs_rating}`];
     if (name==="vcp") f.push(`VCPスコア${fmt(s.vcp_score,2)}`, s.vcp_status);
+    if (s.rs_near) f.push(`RSライン高値まで${fmt(s.rs_gap_pct,2)}%`);
     f.push(`営業益${s.op_yoy_label||"-"}`);
     return `${s.code} ${s.name}（${f.join("、")}）`;
   });
@@ -313,6 +318,7 @@ function openChart(name,i){
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
     (s.rs_rating!=null?`<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`:"")+
     (s.turnover_ratio!=null?`<div>売買代金倍率<b>${fmt(s.turnover_ratio,1)}倍</b></div><div>売買代金<b>${fmt(s.turnover/1e8,1)}億円</b></div>`:"")+
+    (s.rs_near?`<div>RS高値まで<b>${fmt(s.rs_gap_pct,2)}%</b></div>`:"")+
     (s.rs_high_days!=null?`<div>RS高値更新<b>${s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`:"")+
     (s.vcp_score!=null?`<div>VCPスコア<b>${fmt(s.vcp_score,2)}</b></div><div>状態<b>${esc(s.vcp_status)}</b></div><div>ピボット<b>${fmt(s.vcp_pivot,1)}</b></div>`+
       `<div style="grid-column:span 2">収縮<b>${(s.vcp_contractions||[]).map(c=>c.depth.toFixed(1)+"%").join(" → ")}</b></div>`+
