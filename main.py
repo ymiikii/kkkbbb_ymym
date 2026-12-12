@@ -99,12 +99,15 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
                          "rs_high_days": since, "rs_high_days_capped": capped})
             lines[code] = rs.normalize(line, base_days)
         else:
-            # 3a'. ブレイク直前: RSラインが52週高値の N% 以内
+            # 3a'. ブレイク直前: RSラインが52週高値の N% 以内、かつブレイクすれば M 日以上ぶり
             gap = rs.gap_to_high(line, sc.get("rs_line_high_days", 252))
-            if gap is not None and gap <= float(sc.get("rs_line_near_pct", 1.0)):
-                rows.append({**base_row(code, rating, df), "rs_near": True,
-                             "rs_gap_pct": round(-gap, 2), "rs_high_days": None})
-                lines[code] = rs.normalize(line, base_days)
+            if gap is not None and gap <= float(sc.get("rs_line_near_pct", 3.0)):
+                since, capped = rs.days_since_prev_high(line, sc.get("rs_line_high_days", 252))
+                if since is not None and since >= int(sc.get("rs_line_near_min_days", 20)):
+                    rows.append({**base_row(code, rating, df), "rs_near": True,
+                                 "rs_gap_pct": round(-gap, 2), "rs_high_days": None,
+                                 "rs_near_days": since, "rs_near_days_capped": capped})
+                    lines[code] = rs.normalize(line, base_days)
 
         # 3b. ボラティリティ収縮（VCP）スコア
         v = vcp.analyze(df, vcp_cfg)

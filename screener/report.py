@@ -117,7 +117,8 @@ table.static tbody tr{cursor:default}
 table.static tbody tr:active{background:none}
 td.name .code{display:block;color:var(--sub);font-size:11px;font-weight:400;line-height:1.2}
 td.name{font-weight:600}
-td.near{color:var(--sub)}
+td.near{color:var(--sub);white-space:nowrap}
+td.near .gap{font-size:11px}
 td.name.both,td.name.both .code{color:#dc2626}
 .rsb{display:inline-block;min-width:30px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
 .hot{color:var(--up);font-weight:700}
@@ -215,7 +216,7 @@ function head(s){
     <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
 }
 const CELLS = {
-  rs: s => head(s) + (s.rs_near ? `<td class="n near">${fmt(s.rs_gap_pct,2)}%</td>`
+  rs: s => head(s) + (s.rs_near ? `<td class="n near">${s.rs_near_days}${s.rs_near_days_capped?"+":""}<span class="gap">（${fmt(s.rs_gap_pct,2)}%）</span></td>`
     : `<td class="n">${s.rs_high_days==null?"-":s.rs_high_days+(s.rs_high_days_capped?"+":"")}</td>`) + yoyCell(s),
   vcp: s => head(s) + `<td class="n">${fmt(s.vcp_score,2)}</td><td>${stBadge(s.vcp_status)}</td>` + yoyCell(s),
   surge: s => `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
@@ -259,7 +260,7 @@ function reasonPrompt(name){
   const items = codes.map(code=>{
     const s=S[code], f=[`RS ${s.rs_rating}`];
     if (name==="vcp") f.push(`VCPスコア${fmt(s.vcp_score,2)}`, s.vcp_status);
-    if (s.rs_near) f.push(`RSライン高値まで${fmt(s.rs_gap_pct,2)}%`);
+    if (s.rs_near) f.push(`RSライン高値まで${fmt(s.rs_gap_pct,2)}%（ブレイクすれば${s.rs_near_days}${s.rs_near_days_capped?"日以上":"日"}ぶり）`);
     f.push(`営業益${s.op_yoy_label||"-"}`);
     return `${s.code} ${s.name}（${f.join("、")}）`;
   });
@@ -336,7 +337,7 @@ function openChart(name,i){
     `<div>終値<b>${fmt(s.close,1)}</b></div><div>前日比<b class="${s.change_pct>=0?'up':'down'}">${s.change_pct>0?"+":""}${fmt(s.change_pct,2)}%</b></div>`+
     (s.rs_rating!=null?`<div>RSレーティング<b>${s.rs_rating}</b></div><div>出来高比<b>${fmt(s.volume_ratio,2)}</b></div>`:"")+
     (s.turnover_ratio!=null?`<div>売買代金倍率<b>${fmt(s.turnover_ratio,1)}倍</b></div><div>売買代金<b>${fmt(s.turnover/1e8,1)}億円</b></div>`:"")+
-    (s.rs_near?`<div>RS高値まで<b>${fmt(s.rs_gap_pct,2)}%</b></div>`:"")+
+    (s.rs_near?`<div>RS高値まで<b>${fmt(s.rs_gap_pct,2)}%</b></div><div>ブレイクなら<b>${s.rs_near_days}${s.rs_near_days_capped?"日以上":"日ぶり"}</b></div>`:"")+
     (s.rs_high_days!=null?`<div>RS高値更新<b>${s.rs_high_days+(s.rs_high_days_capped?"日以上":"日ぶり")}</b></div>`:"")+
     (s.vcp_score!=null?`<div>VCPスコア<b>${fmt(s.vcp_score,2)}</b></div><div>状態<b>${esc(s.vcp_status)}</b></div><div>ピボット<b>${fmt(s.vcp_pivot,1)}</b></div>`+
       `<div style="grid-column:span 2">収縮<b>${(s.vcp_contractions||[]).map(c=>c.depth.toFixed(1)+"%").join(" → ")}</b></div>`+
