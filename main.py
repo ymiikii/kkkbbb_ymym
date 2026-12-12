@@ -157,7 +157,14 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
             fin[r["code"]] = op_income_yoy(r["code"])
         f = fin[r["code"]]
         r["op_yoy"], r["op_yoy_label"], r["op_period"] = f["yoy"], f["label"], f["period"]
-    return rows, vcp_rows, lines, len(ratings)
+    # 高RS: ユニバース（時価総額500億円以上）でRSレーティングが下限以上（条件はRSのみ）
+    hi_min = int(cfg.get("high_rs", {}).get("min_rating", 95))
+    high_rs = [{"code": c, "name": info.loc[c, "name"], "rs_rating": int(r),
+                "market_cap": None if pd.isna(info.loc[c, "market_cap"]) else float(info.loc[c, "market_cap"])}
+               for c, r in ratings.items() if r >= hi_min]
+    high_rs.sort(key=lambda x: (-x["rs_rating"], -(x["market_cap"] or 0)))
+    log.info("高RS（RS≥%d）: %d 銘柄", hi_min, len(high_rs))
+    return rows, vcp_rows, lines, len(ratings), high_rs
 
 
 def prune_archives(site: Path, keep: int) -> None:
@@ -206,7 +213,7 @@ def main() -> int:
     if latest != today:
         log.warning("最新データ日 %s が基準日 %s と異なります", latest, today)
     as_of = latest
-    rows, vcp_rows, lines, rated = screen(universe, prices, bench_df["Close"], cfg, as_of)
+    rows, vcp_rows, lines, rated, high_rs = screen(universe, prices, bench_df["Close"], cfg, as_of)
     log.info("抽出: RSライン %d 銘柄 / VCP %d 銘柄", len(rows), len(vcp_rows))
     surge_rows = turnover_surge(listed, prices, as_of,
                                 min_turnover=float(scfg.get("min_turnover", 5e8)),
@@ -229,7 +236,7 @@ def main() -> int:
     date_str = as_of.isoformat()
     (SITE / "data").mkdir(parents=True, exist_ok=True)
     (SITE / "data" / f"{date_str}.json").write_text(
-        json.dumps({"rs_line": rows, "vcp": vcp_rows, "surge": surge_rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps({"rs_line": rows, "vcp": vcp_rows, "surge": surge_rows, "high_rs": high_rs}, ensure_ascii=False, indent=1), encoding="utf-8")
 
     archive_dates = sorted({p.stem for p in (SITE / "archive").glob("*.html")} | {date_str},
                            reverse=True)
@@ -258,7 +265,7 @@ def main() -> int:
         "営業益YoY = 直近四半期の営業利益の前年同期比（Yahoo Finance。決算反映が1四半期遅れることあり、決算期はチャート画面に表示）",
     ]
     common = dict(date_str=date_str, rows=rows, vcp_rows=vcp_rows, surge_rows=surge_rows, prices=prices, rs_lines=lines, condition_texts=texts,
-                  universe_count=len(universe), fetched_count=rated, cfg=cfg,
+                  universe_count=len(universe), fetched_count=rated, cfg=cfg, high_rs=high_rs,
                   archive_dates=archive_dates)
     write_site(SITE, date_str,
                build_report(**common, asset_prefix=""),

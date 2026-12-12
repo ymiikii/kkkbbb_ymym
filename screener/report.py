@@ -38,7 +38,8 @@ def _chart_payload(df: pd.DataFrame, line: pd.Series | None, days: int, mas: lis
 def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], surge_rows: list[dict],
                  prices: dict[str, pd.DataFrame], rs_lines: dict[str, pd.Series],
                  condition_texts: list[str], universe_count: int, fetched_count: int,
-                 cfg: dict, archive_dates: list[str], asset_prefix: str) -> str:
+                 cfg: dict, archive_dates: list[str], asset_prefix: str,
+                 high_rs: list[dict] | None = None) -> str:
     rep = cfg.get("report", {})
     days = rep.get("chart_days", 250)
     mas = rep.get("moving_averages", [10, 21, 50])
@@ -55,6 +56,7 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], surge_ro
     data = {"stocks": stocks, "mas": mas,
             "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows],
                       "surge": [r["code"] for r in surge_rows]},
+            "high_rs": [{**r, "short": r["name"][:nmax]} for r in (high_rs or [])],
             "reason": {"top_n": int(rep.get("reason_top_n", 20))}}
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
@@ -111,6 +113,8 @@ th:first-child,td:first-child{padding-left:10px}th:last-child,td:last-child{padd
 th.n,td.n{text-align:right}
 tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
 tbody tr:active{background:var(--card)}
+table.static tbody tr{cursor:default}
+table.static tbody tr:active{background:none}
 td.name .code{display:block;color:var(--sub);font-size:11px;font-weight:400;line-height:1.2}
 td.name{font-weight:600}
 td.near{color:var(--sub)}
@@ -170,6 +174,11 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th><th class="n">時価<br>総額</th></tr></thead>
   <tbody id="list-surge"></tbody>
+</table>
+<h2>高RS <small id="hrs-count"></small></h2>
+<table class="static">
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">時価<br>総額</th></tr></thead>
+  <tbody id="list-hrs"></tbody>
 </table>
 
 <div id="modal" role="dialog" aria-modal="true">
@@ -297,6 +306,15 @@ for (const name of ["rs","vcp","surge"]) {
     tr.onclick = ()=>openChart(name,i);
     tb.appendChild(tr);
   });
+}
+// 高RS（チャートなし）
+{
+  const hrs = DATA.high_rs||[], tb=document.getElementById("list-hrs");
+  document.getElementById("hrs-count").textContent = hrs.length+" 銘柄";
+  tb.innerHTML = hrs.length ? hrs.map(s=>`<tr><td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
+    <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
+    <td class="n">${capText(s.market_cap)}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>`;
 }
 
 const modal = document.getElementById("modal");
