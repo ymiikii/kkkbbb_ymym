@@ -369,11 +369,7 @@ function draw(s){
   let syncing=false;
   const sync=(a,b)=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{ if(!r||syncing)return; syncing=true; b.timeScale().setVisibleLogicalRange(r); syncing=false; });
   sync(chart,chart2); sync(chart2,chart);
-  let from=n-130;
-  if (curList==="vcp" && s.vcp_swings && s.vcp_swings.length){
-    const k0=c.t.indexOf(s.vcp_swings[0].t);
-    if (k0>=0) from=Math.min(Math.max(k0-20, n-250), n-60);   // ベース起点の少し前から、最低60本
-  }
+  let from=n-126;   // 全一覧とも約6か月分を表示（スクロールで1年分まで遡れる）
   const range={from:Math.max(0,from),to:n+2};
   chart.timeScale().setVisibleLogicalRange(range);
   chart2.timeScale().setVisibleLogicalRange(range);
