@@ -92,6 +92,5 @@ report:
   moving_averages: [10, 21, 50] # 株価チャートに重ねる移動平均線
   rs_base_days: 252             # RSラインの基準（N営業日前 = 100）
   keep_archives: 60             # 過去レポートを何日分残すか
-  # RSライン・VCPの「コピー」ボタン: 相場テーマとの合致度を Claude に評価させる文章
-  theme_top_n: 10               # 文章に含める銘柄数（一覧の表示順で上位から）
-  theme_report_url: "https://claude.ai/artifact/P7ySnjEsSkYDsGA3by967V"   # 週次レポート（本人のみ開ける）
+  # RSライン・VCPの「コピー」ボタン: 買われている理由を Claude に推測させる文章
+  reason_top_n: 20              # 文章に含める銘柄数（一覧の表示順で上位から）
