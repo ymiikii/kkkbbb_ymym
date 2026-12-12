@@ -54,7 +54,9 @@ def build_report(date_str: str, rows: list[dict], vcp_rows: list[dict], surge_ro
         stocks[code].update(r)
     data = {"stocks": stocks, "mas": mas,
             "lists": {"rs": [r["code"] for r in rows], "vcp": [r["code"] for r in vcp_rows],
-                      "surge": [r["code"] for r in surge_rows]}}
+                      "surge": [r["code"] for r in surge_rows]},
+            "theme": {"top_n": int(rep.get("theme_top_n", 10)),
+                      "report_url": rep.get("theme_report_url", "")}}
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     cond_html = "".join(f"<li>{html.escape(t)}</li>" for t in condition_texts)
@@ -149,17 +151,19 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
   <div style="margin-top:6px">チャート: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:var(--accent)">TradingView Lightweight Charts</a></div>
 </details>
 <h2>RSライン52週高値更新 <small>{{COUNT}} 銘柄</small></h2>
+<div class="copyrow"><button class="btn copybtn" id="copy-rs" type="button">コピー</button><span class="copymsg"></span></div>
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">RS高値<br>日ぶり</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-rs"></tbody>
 </table>
 <h2>ボラティリティ収縮（VCP） <small>{{VCOUNT}} 銘柄</small></h2>
+<div class="copyrow"><button class="btn copybtn" id="copy-vcp" type="button">コピー</button><span class="copymsg"></span></div>
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">出来<br>高比</th><th class="n">スコア</th><th>状態</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-vcp"></tbody>
 </table>
 <h2>出来高急増</h2>
-<div class="copyrow"><button class="btn copybtn" id="copy-surge" type="button">コピー</button><span id="copy-msg" class="copymsg"></span></div>
+<div class="copyrow"><button class="btn copybtn" id="copy-surge" type="button">コピー</button><span class="copymsg"></span></div>
 <table>
   <thead><tr><th>コード<br>銘柄名</th><th class="n">売買代金<br>倍率</th><th class="n">当日<br>騰落率</th><th class="n">時価<br>総額</th></tr></thead>
   <tbody id="list-surge"></tbody>
@@ -231,11 +235,51 @@ async function copyText(t){
     document.body.removeChild(ta); return ok;
   }
 }
-{
-  const btn=document.getElementById("copy-surge"), msg=document.getElementById("copy-msg");
-  if (!(LISTS.surge||[]).length) btn.disabled=true;
+// RSライン・VCP: 相場テーマとの合致度を Claude に評価させる文章
+const THEME = DATA.theme || {top_n:10, report_url:""};
+const THEME_TITLE = {rs:"RSライン52週高値更新", vcp:"ボラティリティ収縮（VCP）"};
+function themePrompt(name){
+  const all = LISTS[name]||[], codes = all.slice(0, THEME.top_n);
+  const items = codes.map(code=>{
+    const s=S[code], f=[`RS ${s.rs_rating}`];
+    if (name==="vcp") f.push(`VCPスコア${fmt(s.vcp_score,2)}`, s.vcp_status);
+    f.push(`営業益${s.op_yoy_label||"-"}`);
+    return `${s.code} ${s.name}（${f.join("、")}）`;
+  });
+  const scope = all.length>codes.length ? `（全${all.length}銘柄のうち上位${codes.length}銘柄）` : "";
+  const ref = THEME.report_url ? `「日本株 投資家関心事項 週次レポート」（${THEME.report_url}）` : "「日本株 投資家関心事項 週次レポート」";
+  const note = name==="vcp" ? "RS＝RSレーティング、VCPスコア＝0〜1、状態＝当日のピボット判定、営業益＝直近四半期の前年同期比" : "RS＝RSレーティング、営業益＝直近四半期の前年同期比";
+  return `${DATE_JP}の日本株スクリーニングで「${THEME_TITLE[name]}」に該当した銘柄です${scope}。
+各銘柄が現在の相場テーマにどれだけ合っているかを評価してください。
+
+【手順】
+1. まず${ref}の最新号を読み、いま注目されているテーマを整理してください。足りない部分はWeb検索で直近1〜2週間のニュースから補ってください。
+2. 各銘柄の主な事業・収益源をWeb検索も使って確認し、1のテーマとの合致度を0〜100点で評価してください。
+
+【採点の目安】
+90〜100: 主力事業が中心テーマそのもの（業績への寄与が大きい）
+70〜89: テーマに関わる事業があり、業績寄与が見込める
+40〜69: 関連はあるが、業績寄与は小さいか間接的
+0〜39: テーマとの関連が乏しい（個別要因で上昇している可能性）
+
+【出力】
+・最初に、参照した主要テーマを3〜7個、一行ずつ
+・続いて表（点数の高い順）: コード／銘柄名／点数／合致するテーマ／根拠（1〜2文）
+・最後に、70点以上の銘柄について、今後の材料（決算・政策・イベントなど）を簡潔に
+
+【注意】
+・根拠が週次レポートによるものか、それ以外の情報によるものかを区別してください
+・分からないことは推測で埋めず「不明」と書いてください
+
+【銘柄】（${note}）
+${items.join("\n")}`;
+}
+const PROMPTS = {rs:()=>themePrompt("rs"), vcp:()=>themePrompt("vcp"), surge:surgePrompt};
+for (const name of Object.keys(PROMPTS)) {
+  const btn=document.getElementById("copy-"+name), msg=btn.nextElementSibling;
+  if (!(LISTS[name]||[]).length) btn.disabled=true;
   btn.onclick = async ()=>{
-    const ok = await copyText(surgePrompt());
+    const ok = await copyText(PROMPTS[name]());
     msg.textContent = ok ? "コピーしました。Claudeアプリに貼り付けて送信してください" : "コピーできませんでした";
     setTimeout(()=>{ msg.textContent=""; }, 6000);
   };
