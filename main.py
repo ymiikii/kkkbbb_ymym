@@ -132,6 +132,15 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
     order = {"ブレイク": 0, "上抜け(出来高不足)": 1, "ピボット中": 2}
     vcp_rows.sort(key=lambda r: (order.get(r["vcp_status"], 9), -r["vcp_score"], -r["rs_rating"]))
     vcp_rows = vcp_rows[: cfg.get("max_results", 200)]
+    # RSラインとVCPの両方に該当 → RSラインの方にだけ載せ（赤字）、VCPの値はRSラインの行に持たせる
+    vcp_by = {r["code"]: r for r in vcp_rows}
+    for r in rows:
+        v = vcp_by.get(r["code"])
+        if v:
+            r.update({k: val for k, val in v.items() if k.startswith("vcp_")})
+            r["both"] = True
+    vcp_rows = [r for r in vcp_rows if r["code"] not in {x["code"] for x in rows}]
+    log.info("RSライン・VCP両方に該当: %d 銘柄（RSライン側に表示）", sum(1 for r in rows if r.get("both")))
 
     fin = {}
     for r in rows + vcp_rows:

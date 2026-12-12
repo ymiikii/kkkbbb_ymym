@@ -111,6 +111,7 @@ tbody tr{cursor:pointer;-webkit-tap-highlight-color:transparent}
 tbody tr:active{background:var(--card)}
 td.name .code{display:block;color:var(--sub);font-size:11px;font-weight:400;line-height:1.2}
 td.name{font-weight:600}
+td.name.both,td.name.both .code{color:#dc2626}
 .rsb{display:inline-block;min-width:30px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#fff}
 .hot{color:var(--up);font-weight:700}
 .warn{display:inline-block;font-size:10px;color:#b45309;border:1px solid #f59e0b;border-radius:4px;padding:0 3px;margin-left:4px;vertical-align:middle}
@@ -197,7 +198,7 @@ const LISTS = DATA.lists;
 const yoyCell = s => `<td class="n ${s.op_yoy>0?'up':s.op_yoy<0?'down':''}">${esc(s.op_yoy_label)}</td>`;
 const stBadge = st => st==="ブレイク"?'<span class="st st-b">ブレイク</span>':st&&st.startsWith("上抜け")?'<span class="st st-u">上抜け*</span>':'<span class="st st-p">ピボット中</span>';
 function head(s){
-  return `<td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
+  return `<td class="name${s.both?' both':''}"><span class="code">${esc(s.code)}</span>${esc(s.short)}${s.split_warn?'<span class="warn">分割?</span>':''}</td>
     <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
     <td class="n ${s.volume_ratio>=1.5?'hot':''}">${fmt(s.volume_ratio,2)}</td>`;
 }
@@ -355,17 +356,6 @@ function draw(s){
     const ser = chart.addLineSeries({color:MA_COLORS[j%MA_COLORS.length],lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     ser.setData(c.t.map((t,k)=>({time:t,value:c.ma[p][k]})).filter(x=>x.value!=null));
   });
-
-  // VCP: ピボットと転換点
-  if (s.vcp_pivot!=null){
-    candles.createPriceLine({price:s.vcp_pivot,color:"#f59e0b",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"ピボット"});
-    const first=c.t[0];
-    const depth={}; (s.vcp_contractions||[]).forEach(x=>{depth[x.to]=x.depth;});
-    const mk=(s.vcp_swings||[]).filter(w=>w.t>=first).map(w=>w.k==="H"
-      ?{time:w.t,position:"aboveBar",color:"#f59e0b",shape:"arrowDown",text:""}
-      :{time:w.t,position:"belowBar",color:"#f59e0b",shape:"arrowUp",text:depth[w.t]!=null?"-"+depth[w.t].toFixed(1)+"%":""});
-    candles.setMarkers(mk);
-  }
 
   // RSラインチャート
   chart2 = LightweightCharts.createChart(el2, {...baseOpts(true), rightPriceScale:{...baseOpts().rightPriceScale, scaleMargins:{top:0.1,bottom:0.1}}});
