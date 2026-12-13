@@ -201,9 +201,20 @@ def main() -> int:
     prices = fetch_prices(universe["code"].tolist() + [bench_code], data_cfg.get("period", "2y"),
                           data_cfg.get("batch_size", 200))
     bench_df = prices.pop(bench_code, None)
-    # 出来高急増ランキング用: 時価総額の制約なしの全銘柄（追加分はチャート用の1年分だけ取得）
+    # 出来高急増ランキング用: 時価総額 surge.min_market_cap 以上の全銘柄（追加分はチャート用の1年分だけ取得）
     scfg = cfg.get("surge", {})
     listed = select_listed(cfg.get("universe", {}))
+    # 時価総額（全銘柄分。おおよそで良いので universe と同じ間隔で更新）
+    cap_map = {}
+    try:
+        caps_all = load_market_caps(SITE / "cache" / "market_cap_all.csv", 0,
+                                    int(cfg.get("universe", {}).get("market_cap_refresh_days", 7)))
+        cap_map = caps_all.set_index("code")["market_cap"].to_dict()
+    except Exception as e:  # noqa: BLE001
+        log.warning("全銘柄の時価総額を取得できませんでした（出来高急増は時価総額で絞らずに実行）: %s", e)
+    surge_min_cap = float(scfg.get("min_market_cap", 0))
+    if cap_map and surge_min_cap > 0:
+        listed = listed[listed["code"].map(lambda c: (cap_map.get(c) or 0) >= surge_min_cap)]
     extra = [c for c in listed["code"] if c not in prices]
     log.info("出来高急増の対象: %d 銘柄（追加取得 %d）", len(listed), len(extra))
     prices.update(fetch_prices(extra, scfg.get("period", "1y"), data_cfg.get("batch_size", 200)))
@@ -225,15 +236,8 @@ def main() -> int:
         if r["code"] not in lines:
             lines[r["code"]] = rs.normalize(rs.rs_line(prices[r["code"]]["Close"], bench_df["Close"]),
                                             cfg.get("report", {}).get("rs_base_days", 252))
-    # 時価総額（全銘柄分。おおよそで良いので universe と同じ間隔で更新）
-    try:
-        caps_all = load_market_caps(SITE / "cache" / "market_cap_all.csv", 0,
-                                    int(cfg.get("universe", {}).get("market_cap_refresh_days", 7)))
-        cap_map = caps_all.set_index("code")["market_cap"].to_dict()
-        for r in surge_rows:
-            r["market_cap"] = cap_map.get(r["code"])
-    except Exception as e:  # noqa: BLE001
-        log.warning("全銘柄の時価総額を取得できませんでした: %s", e)
+    for r in surge_rows:
+        r["market_cap"] = cap_map.get(r["code"])
     log.info("出来高急増: %d 銘柄", len(surge_rows))
 
     date_str = as_of.isoformat()
