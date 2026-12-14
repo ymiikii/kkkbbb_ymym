@@ -178,7 +178,7 @@ h2{font-size:16px;margin:22px 10px 4px}h2 small{font-size:12px;color:var(--sub);
 </table>
 <h2>高RS <small id="hrs-count"></small></h2>
 <table class="static">
-  <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">時価<br>総額</th></tr></thead>
+  <thead><tr><th>コード<br>銘柄名</th><th class="n">RS</th><th class="n">時価<br>総額</th><th class="n">営業益<br>YoY</th></tr></thead>
   <tbody id="list-hrs"></tbody>
 </table>
 
@@ -314,8 +314,8 @@ for (const name of ["rs","vcp","surge"]) {
   document.getElementById("hrs-count").textContent = hrs.length+" 銘柄";
   tb.innerHTML = hrs.length ? hrs.map(s=>`<tr><td class="name"><span class="code">${esc(s.code)}</span>${esc(s.short)}</td>
     <td class="n"><span class="rsb" style="background:${rsColor(s.rs_rating)}">${s.rs_rating}</span></td>
-    <td class="n">${capText(s.market_cap)}</td></tr>`).join("")
-    : `<tr><td colspan="3" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>`;
+    <td class="n">${capText(s.market_cap)}</td>${yoyCell(s)}</tr>`).join("")
+    : `<tr><td colspan="4" class="empty">本日、条件に合う銘柄はありませんでした。</td></tr>`;
 }
 
 const modal = document.getElementById("modal");

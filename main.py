@@ -167,6 +167,11 @@ def screen(universe: pd.DataFrame, prices: dict[str, pd.DataFrame], bench: pd.Se
                for c, r in ratings.items() if r >= hi_min]
     high_rs.sort(key=lambda x: (-x["rs_rating"], -(x["market_cap"] or 0)))
     log.info("高RS（RS≥%d）: %d 銘柄", hi_min, len(high_rs))
+    for r in high_rs:
+        if r["code"] not in fin:
+            fin[r["code"]] = op_income_yoy(r["code"])
+        f = fin[r["code"]]
+        r["op_yoy"], r["op_yoy_label"], r["op_period"] = f["yoy"], f["label"], f["period"]
     return rows, vcp_rows, lines, len(ratings), high_rs
 
 
